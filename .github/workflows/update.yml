@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "17 21 * * *" # 매일 한국시간 오전 6시 17분
   workflow_dispatch:
+    inputs:
+      snapshot:
+        description: API를 쓰지 않고 저장된 확인분으로 배포
+        type: boolean
+        default: false
 permissions:
   contents: read
   pages: write
@@ -24,7 +29,7 @@ jobs:
       - name: 실거래가 갱신
         run: python3 update.py site --no-key-ok
         env:
-          MOLIT_KEY: ${{ secrets.MOLIT_KEY }}
+          MOLIT_KEY: ${{ !inputs.snapshot && secrets.MOLIT_KEY || '' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

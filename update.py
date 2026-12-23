@@ -29,6 +29,8 @@ def get_key():
         return ""
     if not key:
         sys.exit("인증키가 없습니다. MOLIT_KEY 환경변수나 인증키.txt에 넣어 주세요.")
+    if re.search(r"\s", key):
+        sys.exit("인증키 중간에 공백이나 줄바꿈이 있습니다. 키만 다시 복사해 넣어 주세요. 기존 파일은 유지합니다.")
     return urllib.parse.quote(urllib.parse.unquote(key), safe="")
 
 
@@ -45,7 +47,8 @@ def fetch(service, gu, ym, key):
                 code = getattr(e, "code", None)
                 if attempt == 3 or code in (400, 401, 403):
                     # 주소에 인증키가 있으므로 오류에는 종류만 남긴다
-                    raise RuntimeError(f"{service} {ym}: {type(e).__name__} {code or ''}") from None
+                    why = re.search(r"<returnAuthMsg>([^<]*)", e.read().decode("utf-8", "replace")) if code else None
+                    raise RuntimeError(f"{service} {ym}: {type(e).__name__} {code or ''} {why[1] if why else ''}") from None
                 time.sleep(2 ** attempt)
         code = root.findtext(".//resultCode") or root.findtext(".//returnReasonCode")
         if code not in ("00", "000"):
