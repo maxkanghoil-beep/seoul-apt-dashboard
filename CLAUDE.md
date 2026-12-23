@@ -65,19 +65,19 @@
 
 ## 매일 자동 갱신
 - `update.py`가 서울 열린데이터광장 API(`SEOUL_OPENAPI_KEY` 또는 `SEOUL_KEY`)를 우선 쓰고, 키가 없으면 국토교통부 API(`MOLIT_KEY`)로 폴백해 거래를 받아 `site/부동산.html`과 `site/index.html`을 만든다. 하나라도 실패하면 기존 파일을 유지한다.
-- `.github/workflows/update.yml`이 매일 한국시간 오전 5시 17분에 실행해 **송파구 전체 아파트** 데이터로 GitHub Pages에 배포한다.
+- `.github/workflows/update.yml`이 매일 한국시간 오후 5시 17분에 실행해 **송파구 전체 아파트** 데이터로 GitHub Pages에 배포한다.
 - 인증키는 GitHub Secrets의 `SEOUL_OPENAPI_KEY`(권장; 기존 `SEOUL_KEY`도 인식) 또는 `MOLIT_KEY`, 내 컴퓨터의 `인증키.txt`에만 둔다.
 - 서울 25개 구 전체 백데이터는 `.github/workflows/backdata.yml`(매주 월요일 04:00 KST + 수동 실행, 입력 `districts`·`sale_from`·`sale_to`·`rent_from`·`rent_to`)이 따로 수집해 gzip JSON Artifact로 보관한다. 매일 배포에는 넣지 않는다.
 - 전체 데이터를 받으면 화면의 기본 기간은 최근 1년이다.
 
 ## 역할 분담 (중복 실행 금지)
-- **GitHub Actions (`update.yml`, 매일 05:17 KST)**: `SEOUL_OPENAPI_KEY`(또는 `SEOUL_KEY`) 우선, 없으면 `MOLIT_KEY`로 **송파구 전체 아파트** 실거래를 수집해 `site/부동산.html`·`site/index.html`을 GitHub Pages로 배포한다.
+- **GitHub Actions (`update.yml`, 매일 17:17 KST)**: `SEOUL_OPENAPI_KEY`(또는 `SEOUL_KEY`) 우선, 없으면 `MOLIT_KEY`로 **송파구 전체 아파트** 실거래를 수집해 `site/부동산.html`·`site/index.html`을 GitHub Pages로 배포한다.
 - **GitHub Actions (`backdata.yml`, 주간·수동)**: **서울 25개 자치구 전체 아파트** 백데이터를 gzip JSON으로 수집해 Artifact로 보관한다.
-- **클로드 (`.claude/skills/apt-new-deals`, 매일 07:00 KST)**: `report.py check`로 신규 거래를 확인해, 새 거래가 있는 날만 웹 링크 + PPTX 메일을 보내고 발송 성공 후 `data/sent.json`을 기록한다.
+- **클로드 (`.claude/skills/apt-new-deals`, 매일 18:48 KST)**: 서울 청약 공고를 확인해 대시보드 맨 위 목록을 갱신·배포하고(`notices.py`), `report.py check`로 신규 거래를 확인해, 새 거래가 있는 날만 웹 링크 + PPTX 메일을 보내고 발송 성공 후 `data/sent.json`을 기록한다.
 - **피클**: 실거래 수집·배포·메일 발송을 중복 실행하지 않는다. 장애 감시, 연결 조율, GitHub Actions로 받을 수 없는 웹 전용 정보 보완만 맡는다.
 
 ## 신규 거래 메일
-- `.claude/skills/apt-new-deals` 스킬이 아침 7시 무렵 확인해, **새로 신고된 거래가 있는 날만** 대시보드 웹 링크와 파워포인트(PPTX)를 메일로 보낸다.
+- `.claude/skills/apt-new-deals` 스킬이 매일 저녁 6시 48분에 확인해, **새로 신고된 거래가 있는 날만** 대시보드 웹 링크와 파워포인트(PPTX)를 메일로 보낸다.
 - **`부동산.html`(약 7.6MB)은 메일 용량 제한(Gmail 첨부는 인코딩 포함 10MB, 약 7.5MB) 때문에 첨부하지 않는다.** 메일 본문에 웹 배포 링크 `https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`를 크게 넣고, PPTX만 첨부한다.
 - 이미 보낸 거래는 `data/sent.json`에 기록한다. 메일이 발송된 뒤에만 기록한다.
 
