@@ -509,6 +509,63 @@ class ReportMailTest(unittest.TestCase):
             self.assertIn(f'href="{report.SITE}"', mail)
             self.assertNotIn("부동산.html", mail)
 
+    def run_check(self, td, days=0, sent=None, checked=None, items=(), rows=None):
+        """상태별 결과를 만든다. sent가 None이면 모든 거래를 이미 보낸 것으로 둔다."""
+        report, td = load_report(), Path(td)
+        now = datetime.now(KST)
+        rows = rows if rows is not None else [update.to_seoul_sale_row(SALE_NEW, "송파구")]
+        page = td / "p.html"
+        html = update.inject_html((ROOT / "부동산.html").read_text(encoding="utf-8"), rows, int((now - timedelta(days=days)).timestamp() * 1000), update.SEOUL_SOURCE)
+        data = json.dumps({"checked": checked or now.date().isoformat(), "items": list(items)}, ensure_ascii=False)
+        page.write_text(report.notices.SLOT.sub(lambda m: m[1] + data + m[3], html), encoding="utf-8")
+        state = td / "s.json"
+        live = [dict(zip(report.FIELDS, r)) for r in rows]
+        state.write_text(json.dumps({"sent": list(report.keyed(live)) if sent is None else sent}), encoding="utf-8")
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", ["report.py", "check", "--out", str(td / "o"), "--html", str(page), "--notices", str(page), "--state", str(state)]), contextlib.redirect_stdout(buf):
+            report.main()
+        res = json.loads(buf.getvalue().strip().splitlines()[-1])
+        self.assertEqual(res["subject"], f"부동산 리포트 ({now.date().isoformat()}) 클로드")
+        return res, Path(res["mail"]).read_text(encoding="utf-8")
+
+    def notice(self, **k):
+        return {"name": "가나 아파트", "gu": "송파구", "place": "가락동", "type": "민영", "size": "", "posted": "2026-12-01", "start": "", "end": "2099-01-01",
+                "when": "접수", "cond": "", "src": "청약홈 원문", "url": "https://a.kr/", **k}
+
+    def test_none_still_makes_mail_and_pptx(self):
+        with tempfile.TemporaryDirectory() as td:
+            res, mail = self.run_check(td, items=[self.notice(mailed="2026-12-02")])
+            self.assertEqual((res["status"], res["count"]), ("none", 0))
+            self.assertLess(Path(res["attachments"][0]).stat().st_size, 7_500_000)
+        self.assertTrue(mail.startswith('<p style="font-size:19px;margin:0 0 6px;color:#0B4F9C"><b>송파성원상떼빌 신규 거래 변동 없음</b>'))
+        for t in ("신규 서울 청약 공고 변동 없음", "가나 아파트", f'href="{load_report().SITE}"'):
+            self.assertIn(t, mail)
+
+    def test_new_and_soon_notices(self):
+        today = datetime.now(KST).date().isoformat()
+        with tempfile.TemporaryDirectory() as td:
+            res, mail = self.run_check(td, sent=[], items=[self.notice(), self.notice(name="마감 단지", end=today, mailed="2026-12-02")])
+        self.assertEqual(res["status"], "new")
+        self.assertEqual(res["top"], ["송파성원상떼빌 신규 거래 1건", "신규 서울 청약 공고 1건", "오늘·내일 접수 마감 서울 청약 1건"])
+        self.assertIn('color:#B91C1C">[마감임박] 마감 단지', mail)
+        self.assertNotIn("변동 없음", mail.split("진행 중인")[0])
+
+    def test_unchecked_data_is_not_called_unchanged(self):
+        with tempfile.TemporaryDirectory() as td:
+            res, mail = self.run_check(td, days=1, checked="2020-01-01")
+            self.assertEqual((res["status"], len(res["attachments"])), ("stale", 1))
+        self.assertIn("갱신 지연", res["top"][0])
+        self.assertIn("확인 지연", res["top"][1])
+        self.assertNotIn("변동 없음", " ".join(res["top"]))
+
+    def test_not_ready_makes_mail_without_pptx(self):
+        with tempfile.TemporaryDirectory() as td:
+            res, mail = self.run_check(td, rows=[], items=[self.notice()])
+            self.assertFalse((Path(td) / "o" / "pending.json").exists())
+        self.assertEqual((res["status"], res["attachments"]), ("not_ready", []))
+        self.assertIn("확인하지 못했습니다", mail)
+        self.assertIn("가나 아파트", mail)
+
 
 if __name__ == "__main__":
     unittest.main()

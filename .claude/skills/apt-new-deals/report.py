@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""배포된 대시보드에서 송파성원상떼빌 신규 거래를 찾아 메일 본문과 파워포인트를 만든다.
+"""배포된 대시보드에서 송파성원상떼빌 신규 거래를 찾아 매일 보낼 메일 본문과 파워포인트를 만든다.
+
+신규 거래나 새 청약 공고가 없어도 항상 만들고, 변동이 없으면 맨 위에 '변동 없음'이라고 적는다.
 
 메일에는 부동산.html(약 7.6MB)을 첨부하지 않는다. 메일 크기 제한 때문에 본문에 웹 배포 링크를 크게 넣고 PPTX만 첨부한다.
 
-report.py check --out 폴더 [--html 파일]   신규 거래 확인, 있으면 결과물 생성
+report.py check --out 폴더 [--html 파일]   신규 거래 확인, 메일 본문과 PPTX 생성
 report.py mark --out 폴더                  발송이 끝난 뒤 보낸 거래로 기록
 마지막 줄에 JSON을 출력한다. status: new / none / baseline / stale / not_ready
+stale은 오늘 갱신된 데이터가 아닌 경우, not_ready는 거래 자료를 읽지 못한 경우(PPTX 없음)다.
 """
 import argparse, html, json, re, sys, urllib.request
 from collections import Counter
@@ -13,12 +16,17 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import notices
+
 SITE = "https://maxkanghoil-beep.github.io/seoul-apt-dashboard/"
 HTML_URL = SITE + "%EB%B6%80%EB%8F%99%EC%82%B0.html"
 STATE = Path(__file__).resolve().parents[3] / "data" / "sent.json"
 FIELDS = ["type", "gu", "dong", "apt", "area", "date", "price", "rent", "floor", "cancel", "note", "year"]
 KST = timezone(timedelta(hours=9))
 SALE, JEONSE = "257DE0", "F47230"
+NAVY, RED = "0B4F9C", "B91C1C"  # 변동 안내·신규, 마감임박·확인 지연
+MAX_ATTACH = 7_500_000  # 메일 도구 한도(인코딩 포함 10MB)에 맞춘 첨부 크기
 INK, SUB, LINE, SOFT = "191919", "666666", "D9D9D9", "F5F6F8"
 
 
@@ -31,6 +39,7 @@ amount = lambda r: f"{won(r['price'])} / {r['rent']:,}만" if r["type"] == "월�
 area = lambda r: f"{r['area']:g}㎡({round(r['area'] / 3.3058)}평)"
 dot = lambda d: d.replace("-", ".")
 band = lambda r: int(r["area"])
+memo = lambda r: {"신규": "신규 계약", "갱신": "갱신 계약"}.get(r["note"], r["note"] or "")
 
 
 def load(text):
@@ -87,29 +96,83 @@ def vs_top(c):
     return "최고가" if c["last"]["price"] >= c["top"]["price"] else diff(c["last"]["price"], c["top"]["price"])
 
 
-def make_mail(new, cancelled, a, saved, first, source):
-    e = html.escape
-    td = 'style="padding:8px 10px;border-bottom:1px solid #ddd"'
-    table = lambda head, body: ('<table style="border-collapse:collapse;font-size:15px"><tr>' + "".join(f'<th align="left" {td}>{e(h)}</th>' for h in head) + "</tr>"
-                                + "".join("<tr>" + "".join(f"<td {td}>{e(c)}</td>" for c in r) + "</tr>" for r in body) + "</table>")
-    hit = {(band(r), r["type"]) for r in new}
-    p = [f"<p><b>송파성원상떼빌에 새로 신고된 거래가 {len(new)}건 있습니다.</b></p>",
-         f'<p style="font-size:20px;margin:14px 0"><b>대시보드 바로 보기:</b> <a href="{SITE}" style="color:#1a5fb4">{SITE}</a></p>',
-         table(["계약일", "유형", "면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), r["note"] or ""] for r in new[:30]])]
-    if len(new) > 30:
-        p.append(f"<p>나머지 {len(new) - 30}건은 대시보드에서 볼 수 있습니다.</p>")
-    ch = [c for c in a["change"] if (c["band"], c["type"]) in hit]
-    if ch:
-        p += ["<p><b>해당 면적의 가격 변화</b></p>",
-              table(["면적", "최근 거래", "직전 대비", "1년 전 대비", "최고가 대비"], [[f"{c['band']}㎡대 {c['type']}", f"{won(c['last']['price'])} ({dot(c['last']['date'])})", diff(c["last"]["price"], c["prev"] and c["prev"]["price"]), diff(c["last"]["price"], c["year"]), vs_top(c)] for c in ch])]
+def headlines(status, new, cancelled, saved, notice, today):
+    """메일과 파워포인트 맨 위에 쓰는 [(문장, 색)]. 확인하지 못한 것은 '변동 없음'이라고 쓰지 않는다."""
+    n = f"송파성원상떼빌 신규 거래 {len(new)}건"
+    if status == "not_ready":
+        out = [("송파성원상떼빌 거래를 확인하지 못했습니다", RED)]
+    elif status == "stale":
+        out = [(f"오늘 실거래가 갱신 지연: {saved:%m월 %d일 %H:%M} 데이터 기준 " + (n if new else "신규 거래 없음"), RED)]
+    elif status == "baseline":
+        out = [("송파성원상떼빌 신규 거래 비교를 오늘부터 시작합니다", NAVY)]
+    else:
+        out = [(n if new else "송파성원상떼빌 신규 거래 변동 없음", NAVY)]
     if cancelled:
-        p.append("<p><b>해제된 거래:</b> " + e(", ".join(f"{dot(r['date'])} {r['type']} {area(r)} {amount(r)}" for r in cancelled)) + "</p>")
-    p.append(f'<p>첨부: 송파성원상떼빌 실거래가 파워포인트(PPTX). 대시보드 HTML은 파일 크기(약 7.6MB) 때문에 첨부하지 않으니 위의 웹 링크로 보세요.</p>')
-    p.append(f"<p style=\"color:#666;font-size:13px\">출처: {source}, {saved:%Y.%m.%d %H:%M} 수신. 최고가는 {first} 이후 신고된 거래 기준이며 해제 거래는 제외했습니다. 1년 전 가격은 1년 전 오늘의 앞뒤 3개월 중위가입니다.</p>")
+        out.append((f"송파성원상떼빌 해제된 거래 {len(cancelled)}건", RED))
+    if notice is None:
+        return out + [("서울 청약 공고를 확인하지 못했습니다", RED)]
+    fresh = f"신규 서울 청약 공고 {len(notice['new'])}건" if notice["new"] else ""
+    if notice["checked"] != today.isoformat():
+        out.append((f"서울 청약 공고 확인 지연: {dot(notice['checked'])} 확인 기준" + (f" {fresh}" if fresh else ""), RED))
+    else:
+        out.append((fresh or "신규 서울 청약 공고 변동 없음", NAVY))
+    if notice["soon"]:
+        out.append((f"오늘·내일 접수 마감 서울 청약 {len(notice['soon'])}건", RED))
+    return out
+
+
+def load_notices(page, today):
+    """대시보드의 청약 공고 중 접수가 남은 것을 송파구, 마감임박, 신규, 접수일 순으로 준다. 읽지 못하면 None."""
+    try:
+        data = json.loads(notices.SLOT.search(page.read_text(encoding="utf-8"))[2])
+        s = notices.summary(data, today.isoformat())
+        items = [{**i, "tag": "마감임박" if i["name"] in s["soon"] else "신규" if i["name"] in s["new"] else ""} for i in data["items"] if i["end"] >= today.isoformat()]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"청약 공고를 읽지 못함: {e}", file=sys.stderr)
+        return None
+    items.sort(key=lambda i: (i["gu"] != "송파구", ["마감임박", "신규", ""].index(i["tag"]), i["start"] or i["end"]))
+    return {**s, "items": items}
+
+
+where = lambda i: " ".join(x for x in (i["gu"], i["place"]) if x) or "미확인"
+
+
+def make_mail(new, cancelled, a, saved, first, source, tops=(), notice=None, rows=()):
+    e = html.escape
+    td = 'style="padding:8px 10px;border-bottom:1px solid #ddd;text-align:left"'
+    # 칸이 (문장, 색) 이면 굵은 색 글자로 쓴다
+    cell = lambda c: f'<b style="color:#{c[1]}">{e(c[0])}</b>' if isinstance(c, tuple) else e(c)
+    table = lambda head, body: ('<table style="border-collapse:collapse;font-size:15px;color:#191919"><tr>' + "".join(f"<th {td}>{e(h)}</th>" for h in head) + "</tr>"
+                                + "".join("<tr>" + "".join(f"<td {td}>{cell(c)}</td>" for c in r) + "</tr>" for r in body) + "</table>")
+    deals = lambda l: table(["계약일", "유형", "면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), memo(r)] for r in l])
+    h3 = lambda s: f'<p style="font-size:18px;margin:24px 0 8px"><b>{e(s)}</b></p>'
+    p = [f'<p style="font-size:19px;margin:0 0 6px;color:#{c}"><b>{e(s)}</b></p>' for s, c in tops]
+    p.append(f'<p style="font-size:22px;margin:16px 0"><a href="{SITE}" style="color:#{NAVY}"><b>▶ 대시보드 열기</b></a><br><a href="{SITE}" style="font-size:15px;color:#{NAVY}">{SITE}</a></p>')
+    if notice:
+        p.append(h3(f"진행 중인 서울 청약 {len(notice['items'])}건"))
+        p.append(table(["공고", "위치", "유형", "규모", "접수", "핵심 조건", "확인"], [[((f"[{i['tag']}] " if i["tag"] else "") + i["name"], c := RED if i["tag"] == "마감임박" else NAVY), where(i), i["type"], i["size"] or "미확인", (i["when"], c), i["cond"] or "공고문 확인", i["src"]] for i in notice["items"]])
+                 if notice["items"] else "<p>접수가 남은 공고가 없습니다.</p>")
+        p.append(f"<p>{dot(notice['checked'])} 확인. 신청 전에 공고문을 꼭 확인하세요. 원문 링크는 대시보드에 있습니다.</p>")
+    if a:
+        if new:
+            p += [h3("새로 신고된 거래"), deals(new[:30])]
+            if len(new) > 30:
+                p.append(f"<p>나머지 {len(new) - 30}건은 대시보드에서 볼 수 있습니다.</p>")
+        elif rows:
+            p += [h3("최근 계약된 거래 (이미 안내한 거래)"), deals(sorted(rows, key=lambda r: r["date"], reverse=True)[:5])]
+        hit = {(band(r), r["type"]) for r in new}
+        ch = [c for c in a["change"] if (c["band"], c["type"]) in hit]
+        if ch:
+            p += [h3("해당 면적의 가격 변화"),
+                  table(["면적", "최근 거래", "직전 대비", "1년 전 대비", "최고가 대비"], [[f"{c['band']}㎡대 {c['type']}", f"{won(c['last']['price'])} ({dot(c['last']['date'])})", diff(c["last"]["price"], c["prev"] and c["prev"]["price"]), diff(c["last"]["price"], c["year"]), vs_top(c)] for c in ch])]
+        if cancelled:
+            p.append("<p><b>해제된 거래:</b> " + e(", ".join(f"{dot(r['date'])} {r['type']} {area(r)} {amount(r)}" for r in cancelled)) + "</p>")
+        p.append("<p>첨부: 송파성원상떼빌 실거래가 파워포인트(PPTX). 대시보드 HTML은 파일 크기(약 7.6MB) 때문에 첨부하지 않으니 위의 웹 링크로 보세요.</p>")
+        p.append(f'<p style="color:#444;font-size:13px">실거래가 출처: {e(source)}, {saved:%Y.%m.%d %H:%M} 수신. 최고가는 {first} 이후 신고된 거래 기준이며 해제 거래는 제외했습니다. 1년 전 가격은 1년 전 오늘의 앞뒤 3개월 중위가입니다.</p>')
     return "\n".join(p)
 
 
-def make_pptx(path, new, a, rows, saved, first, source):
+def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None):
     from lxml import etree
     from pptx import Presentation
     from pptx.chart.data import CategoryChartData
@@ -175,7 +238,8 @@ def make_pptx(path, new, a, rows, saved, first, source):
                 if i == 0:
                     c.fill.solid(); c.fill.fore_color.rgb = rgb(SOFT)
                 r = c.text_frame.paragraphs[0].add_run()
-                r.text, r.font.size, r.font.bold, r.font.color.rgb = s, Pt(size), i == 0, rgb(SUB if i == 0 else INK)
+                s, col = s if isinstance(s, tuple) else (s, None)  # (문장, 색) 이면 굵은 색 글자
+                r.text, r.font.size, r.font.bold, r.font.color.rgb = s, Pt(size), i == 0 or bool(col), rgb(col or (SUB if i == 0 else INK))
                 pr = c._tc.get_or_add_tcPr()
                 ln = etree.SubElement(pr, qn("a:lnB"), w="6350")
                 etree.SubElement(etree.SubElement(ln, qn("a:solidFill")), qn("a:srgbClr"), val=LINE)
@@ -184,8 +248,21 @@ def make_pptx(path, new, a, rows, saved, first, source):
                     pr.remove(x); pr.append(x)  # 스키마 순서: 테두리 다음 채우기
 
     src = f"출처: {source}, {saved:%Y.%m.%d %H:%M} 수신 · 해제 거래 제외"
+    # 0. 변동 안내와 진행 중인 서울 청약
+    if notice:
+        items = notice["items"]
+        for k in range(0, max(len(items), 1), 7):
+            s = slide(f"진행 중인 서울 청약 {len(items)}건" + (f" ({k // 7 + 1}/{-(-len(items) // 7)})" if len(items) > 7 else ""), f"{dot(notice['checked'])} 확인 · 신청 전에 공고문 확인 필요")
+            y = 1.3
+            for t, c in tops if k == 0 else ():
+                text(s, .6, y, 12.1, .3, t, 15, True, c)
+                y += .3
+            if items:
+                table(s, y + .1, [2.7, 1.9, 1.6, 1.6, 2.1, 2.2], ["공고", "위치", "유형", "규모", "접수", "핵심 조건"],
+                      [[((f"[{i['tag']}] " if i["tag"] else "") + i["name"], c := RED if i["tag"] == "마감임박" else NAVY), where(i), i["type"], i["size"] or "미확인", (i["when"], c),
+                        (i["cond"] or "공고문 확인") + (" · 원문 미확인" if "미확인" in i["src"] else "")] for i in items[k:k + 7]], 11, .55)
     # 1. 요약
-    s = slide(f"송파성원상떼빌, 새로 신고된 거래 {len(new)}건", src + " · 중위가와 전세가율은 최근 1년 기준")
+    s = slide(f"송파성원상떼빌, 새로 신고된 거래 {len(new)}건" if new or not tops else tops[0][0], src + " · 중위가와 전세가율은 최근 1년 기준")
     ratio = sum(x[1] for x in a["ratio"]) / len(a["ratio"]) if a["ratio"] else None
     for i, (l, v) in enumerate([("매매 중위가", won(a["sale"]) if a["sale"] else "–"), ("전세 중위가", won(a["jeonse"]) if a["jeonse"] else "–"), ("전세가율 (면적별 평균)", f"{ratio:.1f}%" if ratio else "–")]):
         x = .6 + i * 4.1
@@ -193,8 +270,9 @@ def make_pptx(path, new, a, rows, saved, first, source):
         b.fill.solid(); b.fill.fore_color.rgb = rgb(SOFT); b.line.fill.background(); b.shadow.inherit = False
         text(s, x + .25, 1.68, 3.4, .3, l, 14, color=SUB)
         text(s, x + .25, 2.03, 3.4, .6, v, 28, True)
-    text(s, .6, 3.15, 8, .35, "신규 거래" + (f" (최근 {6}건, 전체는 메일과 대시보드 참고)" if len(new) > 6 else ""), 16, True)
-    table(s, 3.6, [1.8, 1.3, 2.6, 1.2, 3.2, 2.0], ["계약일", "유형", "전용면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), r["note"] or ""] for r in new[:6]])
+    shown = new[:6] or sorted(rows, key=lambda r: r["date"], reverse=True)[:6]
+    text(s, .6, 3.15, 8, .35, "최근 계약된 거래 (이미 안내한 거래)" if not new else "신규 거래" + (f" (최근 {6}건, 전체는 메일과 대시보드 참고)" if len(new) > 6 else ""), 16, True)
+    table(s, 3.6, [1.8, 1.3, 2.6, 1.2, 3.2, 2.0], ["계약일", "유형", "전용면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), memo(r)] for r in shown])
     # 2. 가격 변화: 신규 거래가 있는 면적을 먼저
     hit = {(band(r), r["type"]) for r in new}
     ch = sorted(a["change"], key=lambda c: ((c["band"], c["type"]) not in hit, c["days"]))[:10]
@@ -259,7 +337,7 @@ def make_pptx(path, new, a, rows, saved, first, source):
     # 5. 최근 거래
     l = sorted(rows, key=lambda r: r["date"], reverse=True)[:11]
     s = slide("최근 계약된 거래", src + " · 신고 기한 때문에 최근 거래는 아직 빠져 있을 수 있음")
-    table(s, 1.5, [1.9, 1.3, 2.7, 1.2, 3.0, 2.0], ["계약일", "유형", "전용면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), r["note"] or ""] for r in l])
+    table(s, 1.5, [1.9, 1.3, 2.7, 1.2, 3.0, 2.0], ["계약일", "유형", "전용면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), memo(r)] for r in l])
     prs.core_properties.title, prs.core_properties.author = "송파성원상떼빌 실거래가", ""
     prs.save(path)
 
@@ -270,6 +348,7 @@ def main():
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--html", type=Path)
     ap.add_argument("--state", type=Path, default=STATE)
+    ap.add_argument("--notices", type=Path, default=notices.PAGE, help="청약 공고를 읽을 부동산.html")
     o = ap.parse_args()
     o.out.mkdir(parents=True, exist_ok=True)
     pending = o.out / "pending.json"
@@ -279,32 +358,42 @@ def main():
         o.state.write_text(pending.read_text(encoding="utf-8"), encoding="utf-8")
         return say(status="marked", state=str(o.state))
     pending.unlink(missing_ok=True)
-    raw = o.html.read_text(encoding="utf-8") if o.html else urllib.request.urlopen(HTML_URL, timeout=40).read().decode("utf-8")
-    saved, rows, source = load(raw)
     today = datetime.now(KST).date()
+    notice, mail = load_notices(o.notices, today), o.out / "mail.html"
+    done = dict(subject=f"부동산 리포트 ({today.isoformat()}) 클로드", mail=str(mail), link=SITE)
+
+    def not_ready(reason):
+        # 거래 자료가 없어도 메일은 보낸다. 파워포인트는 만들 수 없고, 기록(mark)도 하지 않는다
+        tops = headlines("not_ready", [], [], None, notice, today)
+        mail.write_text(make_mail([], [], None, None, "", "", tops, notice), encoding="utf-8")
+        say(status="not_ready", reason=reason, top=[t for t, _ in tops], **done, attachments=[])
+
+    try:
+        raw = o.html.read_text(encoding="utf-8") if o.html else urllib.request.urlopen(HTML_URL, timeout=40).read().decode("utf-8")
+        saved, rows, source = load(raw)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return not_ready(f"사이트의 거래 자료를 읽지 못했습니다({type(e).__name__}).")
     if saved is None:
-        return say(status="not_ready", reason="사이트에 아직 확인분만 있습니다. 인증키 등록과 갱신 실행을 확인하세요.")
-    if saved.date() != today:
-        return say(status="stale", saved=saved.isoformat(), reason="오늘 갱신된 데이터가 아닙니다.")
+        return not_ready("사이트에 아직 확인분만 있습니다. 인증키 등록과 갱신 실행을 확인하세요.")
     live, dead = keyed([r for r in rows if not r["cancel"]]), keyed([r for r in rows if r["cancel"]])
     if not live:
-        return say(status="not_ready", reason="단지 거래를 찾지 못했습니다.")
+        return not_ready("단지 거래를 찾지 못했습니다.")
     old = json.loads(o.state.read_text(encoding="utf-8")) if o.state.exists() else None
-    known = set(old["sent"]) if old else set()
+    known = set(old["sent"]) if old else set(live)
     # 해제된 거래는 기록에서 빼 두어, 해제 후 다시 신고된 거래를 신규로 잡는다
     pending.write_text(json.dumps({"updated": today.isoformat(), "sent": sorted((known - set(dead)) | set(live))}, ensure_ascii=False, indent=0), encoding="utf-8")
-    if old is None:
-        return say(status="baseline", count=len(live))
     new = sorted((r for k, r in live.items() if k not in known), key=lambda r: r["date"], reverse=True)
-    if not new:
-        return say(status="none", count=len(live))
     cancelled = [r for k, r in dead.items() if k in known and k not in live]
+    status = "stale" if saved.date() != today else "baseline" if old is None else "new" if new else "none"
     rows = list(live.values())
     a, first = analyse(rows, today), dot(min(r["date"] for r in rows))[:7]
-    deck, mail = o.out / f"송파성원상떼빌_실거래가_{today:%Y%m%d}.pptx", o.out / "mail.html"
-    mail.write_text(make_mail(new, cancelled, a, saved, first, source), encoding="utf-8")
-    make_pptx(deck, new, a, rows, saved, first, source)
-    say(status="new", count=len(new), subject=f"송파성원상떼빌 신규 거래 {len(new)}건 ({today.isoformat()})", mail=str(mail), link=SITE, attachments=[str(deck)])
+    tops = headlines(status, new, cancelled, saved, notice, today)
+    deck = o.out / f"송파성원상떼빌_실거래가_{today:%Y%m%d}.pptx"
+    mail.write_text(make_mail(new, cancelled, a, saved, first, source, tops, notice, rows), encoding="utf-8")
+    make_pptx(deck, new, a, rows, saved, first, source, tops, notice)
+    if deck.stat().st_size > MAX_ATTACH:
+        sys.exit(f"파워포인트가 {deck.stat().st_size:,}바이트로 첨부 한도(7.5MB)를 넘습니다.")
+    say(status=status, count=len(new), total=len(live), saved=saved.isoformat(), top=[t for t, _ in tops], **done, attachments=[str(deck)])
 
 
 if __name__ == "__main__":

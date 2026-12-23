@@ -73,11 +73,12 @@
 ## 역할 분담 (중복 실행 금지)
 - **GitHub Actions (`update.yml`, 매일 17:17 KST)**: `SEOUL_OPENAPI_KEY`(또는 `SEOUL_KEY`) 우선, 없으면 `MOLIT_KEY`로 **송파구 전체 아파트** 실거래를 수집해 `site/부동산.html`·`site/index.html`을 GitHub Pages로 배포한다.
 - **GitHub Actions (`backdata.yml`, 주간·수동)**: **서울 25개 자치구 전체 아파트** 백데이터를 gzip JSON으로 수집해 Artifact로 보관한다.
-- **클로드 (`.claude/skills/apt-new-deals`, 매일 18:48 KST)**: 서울 청약 공고를 확인해 대시보드 맨 위 목록을 갱신·배포하고(`notices.py`), `report.py check`로 신규 거래를 확인해, 새 거래가 있는 날만 웹 링크 + PPTX 메일을 보내고 발송 성공 후 `data/sent.json`을 기록한다.
+- **클로드 (`.claude/skills/apt-new-deals`, 매일 18:48 KST)**: 서울 청약 공고를 확인해 대시보드 맨 위 목록을 갱신·배포하고(`notices.py`), `report.py check`로 신규 거래를 확인해, 변동이 없어도 매일 웹 링크 + PPTX 메일을 한 통 보내고 발송 성공 후 `data/sent.json`을 기록한다.
 - **피클**: 실거래 수집·배포·메일 발송을 중복 실행하지 않는다. 장애 감시, 연결 조율, GitHub Actions로 받을 수 없는 웹 전용 정보 보완만 맡는다.
 
-## 신규 거래 메일
-- `.claude/skills/apt-new-deals` 스킬이 매일 저녁 6시 48분에 확인해, **새로 신고된 거래가 있는 날만** 대시보드 웹 링크와 파워포인트(PPTX)를 메일로 보낸다.
+## 매일 리포트 메일
+- `.claude/skills/apt-new-deals` 스킬이 매일 저녁 6시 48분에 확인해, **신규 거래나 새 청약 공고가 없어도 매일 한 통** 진행 중인 서울 청약 목록, 대시보드 웹 링크, 파워포인트(PPTX)를 메일로 보낸다. 제목은 `부동산 리포트 (YYYY-MM-DD) 클로드`다.
+- 변동이 없으면 맨 위에 "송파성원상떼빌 신규 거래 변동 없음", "신규 서울 청약 공고 변동 없음"을 진한 색(`#0B4F9C`)으로 적는다. 갱신이나 확인이 늦은 날은 "변동 없음" 대신 지연 사실을 `#B91C1C`로 적는다.
 - **`부동산.html`(약 7.6MB)은 메일 용량 제한(Gmail 첨부는 인코딩 포함 10MB, 약 7.5MB) 때문에 첨부하지 않는다.** 메일 본문에 웹 배포 링크 `https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`를 크게 넣고, PPTX만 첨부한다.
 - 이미 보낸 거래는 `data/sent.json`에 기록한다. 메일이 발송된 뒤에만 기록한다.
 
