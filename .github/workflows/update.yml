@@ -5,25 +5,25 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
       - env:
           MOLIT_KEY: ${{ secrets.MOLIT_KEY }}
         run: |
           cat > c.py <<'P'
-          import os,re,subprocess,urllib.parse,urllib.request,urllib.error
-          raw=os.environ["MOLIT_KEY"]; k=urllib.parse.unquote(raw.strip()); q=urllib.parse.quote(k,safe="")
-          def hide(t):
-              for x in (raw,raw.strip(),k,q): t=t.replace(x,"[KEY]")
-              return re.sub(r"\s+"," ",t)[:300]
-          print("키 형식: 앞뒤공백",raw!=raw.strip(),"/ 중간공백",bool(re.search(r"\s",raw.strip())),"/ 64자리16진수",bool(re.fullmatch(r"[0-9a-f]{64}",k)),"/ base64형",bool(re.fullmatch(r"[A-Za-z0-9+/]{80,}={0,2}",k)))
-          for s in ("RTMSDataSvcAptTrade","RTMSDataSvcAptRent","RTMSDataSvcAptTradeDev"):
-              u=f"https://apis.data.go.kr/1613000/{s}/get{s}?serviceKey={q}&LAWD_CD=11710&DEAL_YMD=202611&numOfRows=1&pageNo=1"
+          import json,os,re,urllib.request,urllib.parse
+          raw=os.environ["MOLIT_KEY"].strip(); k=re.split(r"[\s(]",raw)[0]
+          print("::add-mask::"+k)
+          print("결과 첫 토큰 30자리16진수:",bool(re.fullmatch("[0-9a-fA-F]{30}",k)),"길이",len(k),"나머지가 날짜뿐:",bool(re.fullmatch(r"[\s()0-9/.\-]*",raw[len(k):])))
+          def get(path):
               try:
-                  r=urllib.request.urlopen(u,timeout=20); print(s,"python",r.status,hide(r.read().decode("utf-8","replace")))
-              except urllib.error.HTTPError as e: print(s,"python",e.code,hide(e.read().decode("utf-8","replace")))
-              except Exception as e: print(s,"python",type(e).__name__)
-              c=subprocess.run(["curl","-sS","-m","20","-w"," HTTP %{http_code}",u],capture_output=True,text=True)
-              print(s,"curl",hide(c.stdout), c.returncode)
+                  t=urllib.request.urlopen("http://openapi.seoul.go.kr:8088/"+k+"/json/"+path,timeout=25).read().decode("utf-8","replace")
+              except Exception as e: return type(e).__name__+" "+str(getattr(e,"code",""))
+              return t.replace(k,"[KEY]")
+          n=urllib.parse.quote("송파구"); b=urllib.parse.quote("송파성원상떼빌")
+          for s in ("tbLnOpendataRtmsV","tbLnOpendataRentV"):
+              print("결과",s,get(f"{s}/1/2/2026/11710/{n}/")[:1500])
+              for y in (2006,2012,2016,2020,2024,2025,2026):
+                  t=get(f"{s}/1/1/{y}/11710/"); m=re.search(r'"list_total_count":\s*(\d+)',t); print("결과",s,y,"송파구",m[1] if m else t[:120])
           P
           python3 c.py
