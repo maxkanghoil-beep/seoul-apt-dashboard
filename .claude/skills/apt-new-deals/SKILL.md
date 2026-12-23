@@ -45,7 +45,7 @@ gh api -X POST repos/{owner}/{repo}/actions/workflows/update.yml/dispatches -f r
 ### 발송 절차 (매일)
 메일과 PPTX는 프로그램이 만든다. 순서를 바꾸거나 문장을 고치지 않는다.
 - 메일: 3초 결론(① 오늘 결론 ② 직전 대비 ③ 내일 할 일 3가지) → 송파구 우선 한 줄 → 내일 공고 예고(D-1) → 변동 문구 → 대시보드 링크 → 진행 중인 서울·경기 청약 → 신규 거래
-- PPTX: 3초 결론 → 서울·경기 청약 공고 표(7건마다 한 장) → 송파성원상떼빌 요약 → 가격 변화 → 3년 추이 → 전세가율 → 최근 거래
+- PPTX: 3초 결론(1페이지, 오른쪽 위에 클릭 가능한 `대시보드: https://maxkanghoil-beep.github.io/seoul-apt-dashboard/` 링크) → 서울·경기 청약 공고 표(7건마다 한 장) → 송파성원상떼빌 요약 → 가격 변화 → 3년 추이 → 전세가율 → 최근 거래
 - 신규 거래가 없으면 거래 표 대신 "송파성원상떼빌 신규 거래 변동 없음" 한 줄만 쓴다. 최근 거래로 채우지 않는다.
 
  "변동 없음"은 오늘 확인한 경우에만 나온다. 확인하지 못한 날에 직접 "변동 없음"이라고 쓰지 않는다.
@@ -66,5 +66,6 @@ git add data/sent.json 부동산.html && git commit -m "보낸 거래 기록" &&
 - 데이터는 GitHub Actions가 매일 오후 5시 17분(예약이 늦어질 수 있음)에 서울 열린데이터광장에서 받는다(Secrets의 `SEOUL_OPENAPI_KEY`, 기존 `SEOUL_KEY`도 인식). 자료가 계속 `stale`이면 이 키가 없거나 틀린 것이다.
 - 숫자를 직접 고치거나 추정해 채우지 않는다. 프로그램 결과만 쓴다.
 - 신규 거래는 "새로 신고된 거래"다. 계약일은 며칠에서 한 달 전일 수 있다.
+- **PPTX 1페이지(표지·3초 결론)에는 공개 대시보드 링크 `대시보드: https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`를 클릭 가능한 하이퍼링크로 반드시 넣는다.**
 - **메일에는 `부동산.html`(약 7.6MB)을 첨부하지 않는다.** 용량 제한 때문에 본문에 웹 배포 링크 `https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`를 크게 넣고, PPTX(7.5MB 이하)만 첨부한다. `report.py check`의 `attachments`에도 PPTX 파일 하나만 들어 있다.
 - 보낸 뒤 신규 건수, 발송 시각(KST), messageId를 짧게 알린다.

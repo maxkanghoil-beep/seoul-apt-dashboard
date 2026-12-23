@@ -257,6 +257,18 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
         if align:
             tf.paragraphs[0].alignment = align
 
+    def link(sl, x, y, w, h, s, url, size=13):
+        """클릭 가능한 하이퍼링크 글자(오른쪽 정렬)."""
+        tf = sl.shapes.add_textbox(I(x), I(y), I(w), I(h)).text_frame
+        tf.word_wrap = True
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+        p = tf.paragraphs[0]
+        p.alignment = PP_ALIGN.RIGHT
+        r = p.add_run()
+        r.text, r.font.size, r.font.bold, r.font.color.rgb = s, Pt(size), True, rgb(NAVY)
+        r.font.underline = True
+        r.hyperlink.address = url
+
     def slide(title, note):
         sl = prs.slides.add_slide(layout)
         tf = sl.shapes.title.text_frame
@@ -314,6 +326,8 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
         l = head["tomorrow"]
         for i, (t, c) in enumerate(l if len(l) <= 5 else l[:4] + [(f"외 {len(l) - 4}건은 다음 장의 표와 메일 참고", NAVY)]):
             text(s, .85, 5.3 + i * .29, 11.6, .28, t, 12, True, c)
+        # 표지 1페이지 오른쪽 위에 공개 대시보드 링크(클릭 가능한 하이퍼링크)
+        link(s, 3.6, .62, 9.1, .45, f"대시보드: {SITE}", SITE)
     # 2장. 변동 안내와 진행 중인 서울·경기 청약
     if notice is None and head:
         s = slide("진행 중인 서울·경기 청약", "청약홈에서 직접 확인해 주세요")

@@ -563,6 +563,16 @@ class ReportMailTest(unittest.TestCase):
         self.assertIn("송파성원상떼빌 신규 거래 변동 없음", sl[2][1])
         self.assertEqual(sl[2][2], 0)
 
+    def test_pptx_first_slide_has_dashboard_hyperlink(self):
+        from pptx import Presentation
+        report = load_report()
+        with tempfile.TemporaryDirectory() as td:
+            res, _ = self.run_check(td, items=[self.notice(mailed="2026-12-02")])
+            slide = Presentation(res["attachments"][0]).slides[0]
+        runs = [r for sh in slide.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs for r in p.runs]
+        self.assertEqual(slide.shapes.title.text_frame.text, "3초 결론")
+        self.assertIn((f"대시보드: {report.SITE}", report.SITE), [(r.text, r.hyperlink.address) for r in runs])
+
     def test_tomorrow_box_and_gyeonggi(self):
         now = datetime.now(KST).date()
         d = lambda n: (now + timedelta(days=n)).isoformat()
