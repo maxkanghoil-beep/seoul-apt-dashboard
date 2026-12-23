@@ -183,11 +183,42 @@ class SeoulPagingAndDedupTest(unittest.TestCase):
                 return [SALE_NEW, dict(SALE_NEW), dict(SALE_NEW, BLDG_USG="오피스텔")] if year == 2026 else []
             return [RENT_NEW_JEONSE, dict(RENT_NEW_JEONSE, BLDG_USG="단독다가구")]
 
-        with mock.patch.object(update, "seoul_fetch", side_effect=fake_fetch):
+        with mock.patch.object(update, "seoul_fetch", side_effect=fake_fetch), \
+                mock.patch.object(update, "seoul_fetch_apt", side_effect=lambda s, k, y: fake_fetch(s, k, "11710", y)):
             rows = update.collect_seoul("KEY", ["11710"], [2025, 2026], [2026, 2027])
         self.assertEqual(len(rows), 2)
         self.assertEqual({r[0] for r in rows}, {"매매", "전세"})
         self.assertEqual(rows[0][5], "2026-12-21")  # 최근 계약일 순
+
+    def test_collect_seoul_recovers_default_apt(self):
+        """구 전체에서 빠진 기본 단지 거래를 이름 조회로 채운다."""
+        lost = dict(SALE_NEW, BLDG_NM="성원상떼빌", CTRT_DAY="20261220")
+        with mock.patch.object(update, "seoul_fetch", return_value=[SALE_NEW]), \
+                mock.patch.object(update, "seoul_fetch_apt", return_value=[SALE_NEW, lost]):
+            rows = update.collect_seoul("KEY", ["11710"], [2026], [])
+        self.assertEqual([r[5] for r in rows], ["2026-12-21", "2026-12-20"])
+
+    def test_collect_seoul_default_apt_name_missing_raises(self):
+        with mock.patch.object(update, "seoul_fetch", return_value=[SALE_NEW]), \
+                mock.patch.object(update, "seoul_fetch_apt", return_value=[]):
+            with self.assertRaises(RuntimeError):
+                update.collect_seoul("KEY", ["11710"], [2026], [])
+
+    def test_collect_seoul_other_district_skips_default_apt(self):
+        with mock.patch.object(update, "seoul_fetch", return_value=[]), \
+                mock.patch.object(update, "seoul_fetch_apt") as m:
+            update.collect_seoul("KEY", ["11680"], [2026], [2026])
+        m.assert_not_called()
+
+    def test_fetch_apt_url_and_count_check(self):
+        name = "%EC%84%B1%EC%9B%90%EC%83%81%EB%96%BC%EB%B9%8C"
+        body = json.dumps(envelope(update.SEOUL_SALE, [SALE_NEW], 1)).encode()
+        with mock.patch("urllib.request.urlopen", return_value=FakeResp(body)) as m:
+            self.assertEqual(len(update.seoul_fetch_apt(update.SEOUL_SALE, "KEY", 2026)), 1)
+        self.assertTrue(m.call_args[0][0].endswith(f"/2026/11710/%EC%86%A1%ED%8C%8C%EA%B5%AC/10700/%20/%20/%20/%20/{name}/"))
+        with mock.patch.object(update, "seoul_page", return_value=([SALE_NEW], 2)):
+            with self.assertRaises(RuntimeError):
+                update.seoul_fetch_apt(update.SEOUL_SALE, "KEY", 2026)
 
 
 class HtmlInjectionTest(unittest.TestCase):
@@ -351,6 +382,14 @@ class CliTest(unittest.TestCase):
             update.main(["site", td])
             cs.assert_called_once()
             cm.assert_not_called()
+
+    def test_cmd_site_ignores_bad_molit_key_with_seoul_key(self):
+        rows = [update.to_seoul_sale_row(SALE_NEW, "송파구")]
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": "", "SEOUL_KEY": "SKEY", "MOLIT_KEY": "키가 아닌 문구"}, clear=False), \
+                mock.patch.object(update, "collect_seoul", return_value=rows):
+            update.main(["site", td])
+            self.assertTrue((Path(td) / "부동산.html").exists())
 
     def test_cmd_site_falls_back_to_molit(self):
         rows = [["매매", "송파구", "가락동", "송파성원상떼빌", 90.7, "2026-12-21", 124000, 0, 7, 0, "중개거래", 2006]]

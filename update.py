@@ -35,6 +35,8 @@ SEOUL_GU = {
 }
 GU = {"11710": "송파구"}                    # 기본 자치구(매일 배포)
 DEFAULT_DISTRICTS = "11710"
+# 기본 단지: 구 전체와 별도로 이름으로 한 번에 받는다 (원자료 이름, 화면 이름)
+APT_GU, APT_DONG_CODE, APT_RAW, APT = "11710", "10700", "성원상떼빌", "송파성원상떼빌"
 FULL_FROM = 2024                            # 서울 OpenAPI가 제공하는 첫 접수연도(2026-12-23 확인)
 MOLIT_FULL_FROM = 2006                      # 국토교통부 매매 실거래가 공개 시작 연도(폴백)
 SEOUL_RENT_YEARS = 3                        # 서울 OpenAPI 전월세 제공 범위(최근 3년)
@@ -167,9 +169,9 @@ def to_seoul_rent_row(item, gu_name=""):
             _first(item, "NEW_UPDT_YN", "NEW_RON_SECD"), _num(_first(item, "ARCH_YR", "BUILD_YEAR"))]
 
 
-def seoul_page(service, key, gu, year, start, end):
+def seoul_page(service, key, gu, year, start, end, extra=""):
     """서울 OpenAPI 한 페이지 → (row 목록, 전체 건수). 데이터 없음(INFO-200)은 빈 목록으로 본다."""
-    url = f"{SEOUL_API}/{key}/json/{service}/{start}/{end}/{year}/{gu}/"
+    url = f"{SEOUL_API}/{key}/json/{service}/{start}/{end}/{year}/{gu}/{extra}"
     raw = b""
     for attempt in range(4):
         try:
@@ -224,6 +226,21 @@ def seoul_fetch(service, key, gu, year):
         start += PAGE
 
 
+def seoul_fetch_apt(service, key, year):
+    """기본 단지 거래만 이름으로 받는다. 전체 건수와 다르면 실패로 끝낸다."""
+    q = urllib.parse.quote
+    # 자치구명/법정동코드/지번구분/지번구분명/본번/부번/건물명 순서이며 %20은 조건 없음
+    extra = f"{q(SEOUL_GU[APT_GU])}/{APT_DONG_CODE}/%20/%20/%20/%20/{q(APT_RAW)}/"
+    rows, total, start = [], 0, 1
+    while start == 1 or start <= total:
+        batch, total = seoul_page(service, key, APT_GU, year, start, start + PAGE - 1, extra)
+        rows += batch
+        start += PAGE
+    if len(rows) != total:
+        raise RuntimeError(f"서울 {service} {year} {APT}: {total}건 중 {len(rows)}건만 받았습니다.")
+    return rows
+
+
 def dedup_rows(rows):
     """완전히 같은 행은 한 번만 남기고 최근 계약일 순으로 정렬한다."""
     seen, out = set(), []
@@ -248,6 +265,16 @@ def collect_seoul(key, districts, sale_years, rent_years, workers=4):
 
     with ThreadPoolExecutor(workers) as ex:
         rows = [r for part in ex.map(run, jobs) for r in part]
+        if APT_GU in districts:
+            # 구 전체는 쪽을 나눠 받는 동안 일부가 빠질 수 있어 기본 단지는 따로 받아 합친다(겹치면 한 건으로 정리)
+            def run_apt(job):
+                conv = to_seoul_sale_row if job[0] == SEOUL_SALE else to_seoul_rent_row
+                return [r for r in (conv(i, SEOUL_GU[APT_GU]) for i in seoul_fetch_apt(job[0], key, job[2])) if r]
+
+            own = [r for part in ex.map(run_apt, [j for j in jobs if j[1] == APT_GU]) for r in part]
+            if not own and any(r[3] == APT for r in rows):
+                raise RuntimeError(f"{APT} 거래를 이름으로 찾지 못했습니다. 원자료의 단지 이름을 확인하세요.")
+            rows += own
     return dedup_rows(rows)
 
 
@@ -394,7 +421,9 @@ def run_backdata(key, districts, sale_years, rent_years, out_dir, output_json=No
 def cmd_site(args):
     out = Path(args.out)
     now = datetime.now(KST)
-    skey, mkey = get_seoul_key(), get_molit_key(allow_missing=True)
+    skey = get_seoul_key()
+    # 국토교통부 키는 서울 키가 없을 때만 읽는다. 쓰지 않는 값이 잘못돼도 갱신을 막지 않는다
+    mkey = "" if skey else get_molit_key(allow_missing=True)
     if not skey and not mkey:
         if not args.no_key_ok:
             sys.exit("인증키가 없습니다. SEOUL_OPENAPI_KEY(서울) 또는 MOLIT_KEY(국토교통부) 환경변수나 인증키.txt에 넣어 주세요.")
