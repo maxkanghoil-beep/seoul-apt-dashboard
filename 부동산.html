@@ -241,7 +241,7 @@ function fillArea(){const v=$('area').value,l=[['','전체'],['0-60','60㎡ 이�
   if(sel)for(const[a,x]of[...new Map(rows.filter(r=>aptId(r)===sel).map(r=>[Math.floor(r.area),r.area]))].sort((a,b)=>a[0]-b[0]))l.push(['='+a,a+'㎡대 ('+pyeong(x)+'평)']);
   opts($('area'),l,v)}
 function choose(a){sel=a?a.id:'';$('apt').value=a?a.apt:'';if(a){$('gu').value=a.gu;fillRegion();$('dong').value=a.dong}fillArea();closeList();render()}
-function resetFilters(){for(const i of['p1','p2','f1','f2','d1','d2'])$(i).value='';$('renew').checked=false;$('period').value='0';$('custom').hidden=true;document.querySelectorAll('#types input').forEach(i=>i.checked=true);$('gu').value='';$('dong').value='';$('area').value='';fillRegion();const d=findDefault();choose(d||apts[0]);return d}
+function resetFilters(){for(const i of['p1','p2','f1','f2','d1','d2'])$(i).value='';$('renew').checked=false;$('period').value=partial?'0':'12';$('custom').hidden=true;document.querySelectorAll('#types input').forEach(i=>i.checked=true);$('gu').value='';$('dong').value='';$('area').value='';fillRegion();const d=findDefault();choose(d||apts[0]);return d}
 function start(){index();$('scope').hidden=!partial;$('save').hidden=$('clear').hidden=partial||!rows.length;return resetFilters()}
 const val=i=>$(i).value===''?null:+$(i).value;
 function base(wide){ // 거래 유형을 뺀 모든 조건. wide면 기간·금액·층도 뺀다
