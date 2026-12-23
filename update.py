@@ -58,8 +58,22 @@ def env_key(name):
     return key
 
 
+# 서울 열린데이터광장 화면에서 키를 복사하면 뒤에 발급일이 "(2026/12/23)"처럼 붙어 오고,
+# 키와 날짜 사이에 줄바꿈 없는 공백(U+00A0)이 끼는 일이 있다. 그 표기만 떼고 키만 쓴다.
+SEOUL_KEY_WITH_DATE = re.compile(r"([0-9A-Za-z]+)\s*\(\d{4}[/.-]\d{1,2}[/.-]\d{1,2}\)")
+_SPACE_TRANS = str.maketrans({c: " " for c in "\u00a0\u2007\u202f\u200b\ufeff"})
+
+
 def get_seoul_key():
-    key = env_key("SEOUL_OPENAPI_KEY") or env_key("SEOUL_KEY")
+    key = ""
+    for name in ("SEOUL_OPENAPI_KEY", "SEOUL_KEY"):
+        raw = os.environ.get(name, "")
+        cleaned = raw.translate(_SPACE_TRANS).strip()
+        if not cleaned:
+            continue
+        m = SEOUL_KEY_WITH_DATE.fullmatch(cleaned)
+        key = m.group(1) if m else env_key(name)
+        break
     if key and not re.fullmatch(r"[0-9A-Za-z]+", key):
         sys.exit("서울 API 인증키에 공백이나 다른 글자가 섞여 있습니다. 키만 다시 복사해 넣어 주세요. 기존 파일은 유지합니다.")
     return key

@@ -380,6 +380,20 @@ class CliTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 update.get_seoul_key()
 
+    def test_seoul_key_strips_issue_date_suffix(self):
+        # 서울 열린데이터광장에서 복사하면 키 뒤에 줄바꿈 없는 공백과 발급일 "(YYYY/MM/DD)"가 붙어 온다
+        for raw, want in [("SKEY123\u00a0(2026/12/23)", "SKEY123"),
+                          ("SKEY123 (2026-12-23)", "SKEY123"),
+                          ("SKEY123", "SKEY123")]:
+            with mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": raw, "SEOUL_KEY": ""}, clear=False):
+                self.assertEqual(update.get_seoul_key(), want)
+
+    def test_seoul_key_still_rejects_other_junk(self):
+        for raw in ["SKEY 123", "SKEY123\u00a0(2026/12/23) x", "키 (2026/12/23)", "SKEY123 (2026/12)"]:
+            with mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": raw, "SEOUL_KEY": ""}, clear=False):
+                with self.assertRaises(SystemExit):
+                    update.get_seoul_key()
+
     def test_cmd_site_no_key_ok_keeps_stored(self):
         with tempfile.TemporaryDirectory() as td, \
                 mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": "", "SEOUL_KEY": "", "MOLIT_KEY": ""}, clear=False), \
