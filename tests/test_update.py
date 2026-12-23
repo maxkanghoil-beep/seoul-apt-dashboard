@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """update.py 목 응답 단위 테스트. 실행: python3 -m unittest discover -s tests"""
-import gzip, importlib.util, json, os, re, sys, tempfile, unittest
+import contextlib, gzip, importlib.util, io, json, os, re, sys, tempfile, unittest
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
@@ -469,6 +469,45 @@ class CliTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": "", "SEOUL_KEY": ""}, clear=False):
             with self.assertRaises(SystemExit):
                 update.main(["backdata"])
+
+
+class ReportMailTest(unittest.TestCase):
+    def test_make_mail_has_web_link_and_no_html_attachment(self):
+        report = load_report()
+        rows = [dict(zip(report.FIELDS, update.to_seoul_sale_row(SALE_NEW, "송파구")))]
+        saved = datetime(2026, 12, 23, 5, 30, tzinfo=KST)
+        a = report.analyse(rows, date(2026, 12, 23))
+        body = report.make_mail(rows, [], a, saved, "2024.01", update.SEOUL_SOURCE)
+        self.assertIn(f'href="{report.SITE}"', body)
+        self.assertIn(report.SITE, body)
+        self.assertIn("PPTX", body)
+        self.assertNotIn("부동산.html", body)
+
+    def test_check_attaches_only_pptx(self):
+        report = load_report()
+        template = (ROOT / "부동산.html").read_text(encoding="utf-8")
+        rows = [update.to_seoul_sale_row(SALE_NEW, "송파구")]
+        html = update.inject_html(template, rows, int(datetime.now(KST).timestamp() * 1000), update.SEOUL_SOURCE)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            html_path = td / "source.html"
+            html_path.write_text(html, encoding="utf-8")
+            state = td / "sent.json"
+            state.write_text(json.dumps({"updated": "2026-12-22", "sent": []}), encoding="utf-8")
+            out = td / "out"
+            buf = io.StringIO()
+            with mock.patch.object(sys, "argv", ["report.py", "check", "--out", str(out), "--html", str(html_path), "--state", str(state)]), \
+                    contextlib.redirect_stdout(buf):
+                report.main()
+            res = json.loads(buf.getvalue().strip().splitlines()[-1])
+            self.assertEqual(res["status"], "new")
+            self.assertEqual(res["link"], report.SITE)
+            self.assertEqual(len(res["attachments"]), 1)
+            self.assertTrue(res["attachments"][0].endswith(".pptx"))
+            self.assertFalse((out / "부동산.html").exists())
+            mail = (out / "mail.html").read_text(encoding="utf-8")
+            self.assertIn(f'href="{report.SITE}"', mail)
+            self.assertNotIn("부동산.html", mail)
 
 
 if __name__ == "__main__":

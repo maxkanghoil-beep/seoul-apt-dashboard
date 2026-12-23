@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """배포된 대시보드에서 송파성원상떼빌 신규 거래를 찾아 메일 본문과 파워포인트를 만든다.
 
+메일에는 부동산.html(약 7.6MB)을 첨부하지 않는다. 메일 크기 제한 때문에 본문에 웹 배포 링크를 크게 넣고 PPTX만 첨부한다.
+
 report.py check --out 폴더 [--html 파일]   신규 거래 확인, 있으면 결과물 생성
 report.py mark --out 폴더                  발송이 끝난 뒤 보낸 거래로 기록
 마지막 줄에 JSON을 출력한다. status: new / none / baseline / stale / not_ready
@@ -92,6 +94,7 @@ def make_mail(new, cancelled, a, saved, first, source):
                                 + "".join("<tr>" + "".join(f"<td {td}>{e(c)}</td>" for c in r) + "</tr>" for r in body) + "</table>")
     hit = {(band(r), r["type"]) for r in new}
     p = [f"<p><b>송파성원상떼빌에 새로 신고된 거래가 {len(new)}건 있습니다.</b></p>",
+         f'<p style="font-size:20px;margin:14px 0"><b>대시보드 바로 보기:</b> <a href="{SITE}" style="color:#1a5fb4">{SITE}</a></p>',
          table(["계약일", "유형", "면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), r["note"] or ""] for r in new[:30]])]
     if len(new) > 30:
         p.append(f"<p>나머지 {len(new) - 30}건은 대시보드에서 볼 수 있습니다.</p>")
@@ -101,7 +104,7 @@ def make_mail(new, cancelled, a, saved, first, source):
               table(["면적", "최근 거래", "직전 대비", "1년 전 대비", "최고가 대비"], [[f"{c['band']}㎡대 {c['type']}", f"{won(c['last']['price'])} ({dot(c['last']['date'])})", diff(c["last"]["price"], c["prev"] and c["prev"]["price"]), diff(c["last"]["price"], c["year"]), vs_top(c)] for c in ch])]
     if cancelled:
         p.append("<p><b>해제된 거래:</b> " + e(", ".join(f"{dot(r['date'])} {r['type']} {area(r)} {amount(r)}" for r in cancelled)) + "</p>")
-    p.append(f'<p>자세히 보기: <a href="{SITE}">대시보드</a><br>첨부: 부동산.html, 파워포인트</p>')
+    p.append(f'<p>첨부: 송파성원상떼빌 실거래가 파워포인트(PPTX). 대시보드 HTML은 파일 크기(약 7.6MB) 때문에 첨부하지 않으니 위의 웹 링크로 보세요.</p>')
     p.append(f"<p style=\"color:#666;font-size:13px\">출처: {source}, {saved:%Y.%m.%d %H:%M} 수신. 최고가는 {first} 이후 신고된 거래 기준이며 해제 거래는 제외했습니다. 1년 전 가격은 1년 전 오늘의 앞뒤 3개월 중위가입니다.</p>")
     return "\n".join(p)
 
@@ -298,11 +301,10 @@ def main():
     cancelled = [r for k, r in dead.items() if k in known and k not in live]
     rows = list(live.values())
     a, first = analyse(rows, today), dot(min(r["date"] for r in rows))[:7]
-    page, deck, mail = o.out / "부동산.html", o.out / f"송파성원상떼빌_실거래가_{today:%Y%m%d}.pptx", o.out / "mail.html"
-    page.write_text(raw, encoding="utf-8")
+    deck, mail = o.out / f"송파성원상떼빌_실거래가_{today:%Y%m%d}.pptx", o.out / "mail.html"
     mail.write_text(make_mail(new, cancelled, a, saved, first, source), encoding="utf-8")
     make_pptx(deck, new, a, rows, saved, first, source)
-    say(status="new", count=len(new), subject=f"송파성원상떼빌 신규 거래 {len(new)}건 ({today.isoformat()})", mail=str(mail), attachments=[str(page), str(deck)])
+    say(status="new", count=len(new), subject=f"송파성원상떼빌 신규 거래 {len(new)}건 ({today.isoformat()})", mail=str(mail), link=SITE, attachments=[str(deck)])
 
 
 if __name__ == "__main__":
