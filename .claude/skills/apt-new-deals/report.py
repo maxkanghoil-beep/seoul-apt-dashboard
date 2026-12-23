@@ -35,10 +35,10 @@ def load(text):
     m = re.search(r'<script id="embedded" type="application/json">(.*?)</script>', text, re.S)
     data = json.loads(m[1])
     if not data or data.get("partial"):
-        return None, []
+        return None, [], ""
     rows = [dict(zip(FIELDS, r)) for r in data["rows"]]
     mine = [r for r in rows if r["dong"] == "가락동" and "성원상떼빌" in re.sub(r"\s", "", r["apt"])]
-    return datetime.fromtimestamp(data["savedAt"] / 1000, KST), mine
+    return datetime.fromtimestamp(data["savedAt"] / 1000, KST), mine, data.get("source") or "국토교통부 실거래가"
 
 
 def keyed(rows):
@@ -85,7 +85,7 @@ def vs_top(c):
     return "최고가" if c["last"]["price"] >= c["top"]["price"] else diff(c["last"]["price"], c["top"]["price"])
 
 
-def make_mail(new, cancelled, a, saved, first):
+def make_mail(new, cancelled, a, saved, first, source):
     e = html.escape
     td = 'style="padding:8px 10px;border-bottom:1px solid #ddd"'
     table = lambda head, body: ('<table style="border-collapse:collapse;font-size:15px"><tr>' + "".join(f'<th align="left" {td}>{e(h)}</th>' for h in head) + "</tr>"
@@ -102,11 +102,11 @@ def make_mail(new, cancelled, a, saved, first):
     if cancelled:
         p.append("<p><b>해제된 거래:</b> " + e(", ".join(f"{dot(r['date'])} {r['type']} {area(r)} {amount(r)}" for r in cancelled)) + "</p>")
     p.append(f'<p>자세히 보기: <a href="{SITE}">대시보드</a><br>첨부: 부동산.html, 파워포인트</p>')
-    p.append(f"<p style=\"color:#666;font-size:13px\">출처: 국토교통부 실거래가, {saved:%Y.%m.%d %H:%M} 수신. 최고가는 {first} 이후 신고된 거래 기준이며 해제 거래는 제외했습니다. 1년 전 가격은 1년 전 오늘의 앞뒤 3개월 중위가입니다.</p>")
+    p.append(f"<p style=\"color:#666;font-size:13px\">출처: {source}, {saved:%Y.%m.%d %H:%M} 수신. 최고가는 {first} 이후 신고된 거래 기준이며 해제 거래는 제외했습니다. 1년 전 가격은 1년 전 오늘의 앞뒤 3개월 중위가입니다.</p>")
     return "\n".join(p)
 
 
-def make_pptx(path, new, a, rows, saved, first):
+def make_pptx(path, new, a, rows, saved, first, source):
     from lxml import etree
     from pptx import Presentation
     from pptx.chart.data import CategoryChartData
@@ -180,7 +180,7 @@ def make_pptx(path, new, a, rows, saved, first):
                 for x in fills:
                     pr.remove(x); pr.append(x)  # 스키마 순서: 테두리 다음 채우기
 
-    src = f"출처: 국토교통부 실거래가, {saved:%Y.%m.%d %H:%M} 수신 · 해제 거래 제외"
+    src = f"출처: {source}, {saved:%Y.%m.%d %H:%M} 수신 · 해제 거래 제외"
     # 1. 요약
     s = slide(f"송파성원상떼빌, 새로 신고된 거래 {len(new)}건", src + " · 중위가와 전세가율은 최근 1년 기준")
     ratio = sum(x[1] for x in a["ratio"]) / len(a["ratio"]) if a["ratio"] else None
@@ -277,7 +277,7 @@ def main():
         return say(status="marked", state=str(o.state))
     pending.unlink(missing_ok=True)
     raw = o.html.read_text(encoding="utf-8") if o.html else urllib.request.urlopen(HTML_URL, timeout=40).read().decode("utf-8")
-    saved, rows = load(raw)
+    saved, rows, source = load(raw)
     today = datetime.now(KST).date()
     if saved is None:
         return say(status="not_ready", reason="사이트에 아직 확인분만 있습니다. 인증키 등록과 갱신 실행을 확인하세요.")
@@ -300,8 +300,8 @@ def main():
     a, first = analyse(rows, today), dot(min(r["date"] for r in rows))[:7]
     page, deck, mail = o.out / "부동산.html", o.out / f"송파성원상떼빌_실거래가_{today:%Y%m%d}.pptx", o.out / "mail.html"
     page.write_text(raw, encoding="utf-8")
-    mail.write_text(make_mail(new, cancelled, a, saved, first), encoding="utf-8")
-    make_pptx(deck, new, a, rows, saved, first)
+    mail.write_text(make_mail(new, cancelled, a, saved, first, source), encoding="utf-8")
+    make_pptx(deck, new, a, rows, saved, first, source)
     say(status="new", count=len(new), subject=f"송파성원상떼빌 신규 거래 {len(new)}건 ({today.isoformat()})", mail=str(mail), attachments=[str(page), str(deck)])
 
 

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       snapshot:
-        description: API를 쓰지 않고 저장된 확인분으로 배포
+        description: API를 쓰지 않고 저장된 데이터로 배포
         type: boolean
         default: false
 permissions:
@@ -23,13 +23,10 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: API 연결 확인 (인증키 없이 응답 여부만)
-        run: |
-          curl -sS -m 20 -o /dev/null -w "HTTP %{http_code}\n" "https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade?LAWD_CD=11710&DEAL_YMD=202611" || echo "연결 실패"
       - name: 실거래가 갱신
         run: python3 update.py site --no-key-ok
         env:
-          MOLIT_KEY: ${{ !inputs.snapshot && secrets.MOLIT_KEY || '' }}
+          SEOUL_KEY: ${{ !inputs.snapshot && secrets.SEOUL_KEY || '' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

@@ -33,6 +33,7 @@ git add data/sent.json && git commit -m "보낸 거래 기록" && git push origi
 ```
 
 ## 지킬 점
+- 데이터는 GitHub Actions가 매일 새벽 서울 열린데이터광장에서 받는다(Secrets의 `SEOUL_KEY`). 자료가 계속 `stale`이면 이 키가 없거나 틀린 것이다.
 - 숫자를 직접 고치거나 추정해 채우지 않는다. 프로그램 결과만 쓴다.
 - 신규 거래는 "새로 신고된 거래"다. 계약일은 며칠에서 한 달 전일 수 있다.
 - 보낸 뒤 신규 건수, 발송 시각(KST), messageId를 짧게 알린다.
