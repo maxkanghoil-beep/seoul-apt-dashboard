@@ -537,16 +537,65 @@ class ReportMailTest(unittest.TestCase):
             res, mail = self.run_check(td, items=[self.notice(mailed="2026-12-02")])
             self.assertEqual((res["status"], res["count"]), ("none", 0))
             self.assertLess(Path(res["attachments"][0]).stat().st_size, 7_500_000)
-        self.assertTrue(mail.startswith('<p style="font-size:19px;margin:0 0 6px;color:#0B4F9C"><b>송파성원상떼빌 신규 거래 변동 없음</b>'))
-        for t in ("신규 서울 청약 공고 변동 없음", "가나 아파트", f'href="{load_report().SITE}"'):
+        self.assertIn('<p style="font-size:19px;margin:0 0 6px;color:#0B4F9C"><b>송파성원상떼빌 신규 거래 변동 없음</b>', mail)
+        self.assertNotIn("계약일", mail)  # 최근 거래 표로 채우지 않는다
+        for t in ("신규 서울·경기 청약 공고 변동 없음", "가나 아파트", f'href="{load_report().SITE}"'):
             self.assertIn(t, mail)
+
+    def slides(self, res):
+        from pptx import Presentation
+        out = []
+        for s in Presentation(res["attachments"][0]).slides:
+            t = [x.text_frame.text for x in s.shapes if x.has_text_frame]
+            out.append((s.shapes.title.text_frame.text, " / ".join(t), sum(x.has_table for x in s.shapes)))
+        return out
+
+    def test_brief_comes_first_in_mail_and_pptx(self):
+        with tempfile.TemporaryDirectory() as td:
+            res, mail = self.run_check(td, items=[self.notice(mailed="2026-12-02")])
+            sl = self.slides(res)
+        self.assertTrue(mail.startswith("<div"))
+        order = [mail.index(t) for t in ("3초 결론", "① 오늘 결론", "② 직전 대비:</b> 변동 없음", "③ 내일 할 일", "(1)", "(2)", "(3)", "송파구 우선: 송파구 공고 1건", "내일 공고 예고 (D-1", "margin:0 0 6px;color:#0B4F9C\"><b>송파성원", "대시보드 열기", "진행 중인 서울·경기 청약 1건")]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual([t for t, _, _ in sl[:3]], ["3초 결론", "진행 중인 서울·경기 청약 1건", "송파성원상떼빌 요약"])
+        self.assertEqual(sl[-1][0], "최근 계약된 거래")
+        self.assertIn("송파구 우선: 송파구 공고 1건", sl[0][1])
+        self.assertIn("송파성원상떼빌 신규 거래 변동 없음", sl[2][1])
+        self.assertEqual(sl[2][2], 0)
+
+    def test_tomorrow_box_and_gyeonggi(self):
+        now = datetime.now(KST).date()
+        d = lambda n: (now + timedelta(days=n)).isoformat()
+        g = dict(gu="경기 평택시", place="고덕동", mailed="2026-12-02")
+        items = [self.notice(name="내일마감", end=d(1), **g), self.notice(name="내일시작", start=d(1), **g), self.notice(name="모레시작", start=d(2), **g)]
+        with tempfile.TemporaryDirectory() as td:
+            res, mail = self.run_check(td, items=items)
+            first = self.slides(res)[0][1]
+        box = mail.split("내일 공고 예고")[1].split("</div>")[0]
+        self.assertIn('color:#B91C1C"><b>[마감] 내일마감 (경기 평택시 고덕동)', box)
+        self.assertIn('color:#0B4F9C"><b>[접수 시작] 내일시작', box)
+        self.assertNotIn("모레시작", box)
+        for t in ("내일 마감 1건 신청 여부 결정: 내일마감", "내일 접수 시작 1건 공고문 확인: 내일시작", "송파구 공고 0건", "[마감] 내일마감"):
+            self.assertIn(t, first)
+
+    def test_tomorrow_box_empty(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, mail = self.run_check(td)
+        self.assertIn("내일 접수를 시작하거나 마감하는 서울·경기 공고 없음", mail)
+
+    def test_new_deal_shows_table_in_summary(self):
+        with tempfile.TemporaryDirectory() as td:
+            res, mail = self.run_check(td, sent=[])
+            sl = self.slides(res)[2]
+        self.assertEqual((sl[0], sl[2]), ("송파성원상떼빌, 새로 신고된 거래 1건", 1))
+        self.assertIn("신규 신고 거래 1건", mail)
 
     def test_new_and_soon_notices(self):
         today = datetime.now(KST).date().isoformat()
         with tempfile.TemporaryDirectory() as td:
             res, mail = self.run_check(td, sent=[], items=[self.notice(), self.notice(name="마감 단지", end=today, mailed="2026-12-02")])
         self.assertEqual(res["status"], "new")
-        self.assertEqual(res["top"], ["송파성원상떼빌 신규 거래 1건", "신규 서울 청약 공고 1건", "오늘·내일 접수 마감 서울 청약 1건"])
+        self.assertEqual(res["top"], ["송파성원상떼빌 신규 거래 1건", "신규 서울·경기 청약 공고 1건", "오늘·내일 접수 마감 서울·경기 청약 1건"])
         self.assertIn('color:#B91C1C">[마감임박] 마감 단지', mail)
         self.assertNotIn("변동 없음", mail.split("진행 중인")[0])
 
@@ -556,7 +605,8 @@ class ReportMailTest(unittest.TestCase):
             self.assertEqual((res["status"], len(res["attachments"])), ("stale", 1))
         self.assertIn("갱신 지연", res["top"][0])
         self.assertIn("확인 지연", res["top"][1])
-        self.assertNotIn("변동 없음", " ".join(res["top"]))
+        self.assertNotIn("변동 없음", mail)
+        self.assertIn("거래·청약은 오늘 자료로 확인하지 못함", mail)
 
     def test_not_ready_makes_mail_without_pptx(self):
         with tempfile.TemporaryDirectory() as td:
