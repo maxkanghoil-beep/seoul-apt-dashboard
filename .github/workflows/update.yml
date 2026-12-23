@@ -23,10 +23,22 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: API 연결 확인 (서울 sample 키로 응답·필드 확인, 국토교통부 응답 여부)
+        run: |
+          echo "서울 열린데이터광장 sample 응답:"
+          if curl -sS -m 20 -o /tmp/seoul_sample.json -w "HTTP %{http_code}\n" "http://openapi.seoul.go.kr:8088/sample/json/tbLnOpendataRtmsV/1/5/2026/11710/"; then
+            python3 -c "import json; d=json.load(open('/tmp/seoul_sample.json',encoding='utf-8')); b=d.get('tbLnOpendataRtmsV') or {}; r=(b.get('row') or [{}])[0]; print('CODE', (b.get('RESULT') or {}).get('CODE'), '| total', b.get('list_total_count'), '| fields', ','.join(r.keys()))" || echo "서울 응답 해석 실패(키 없음/차단 등)"
+          else
+            echo "서울 API 연결 실패"
+          fi
+          echo "국토교통부:"
+          curl -sS -m 20 -o /dev/null -w "HTTP %{http_code}\n" "https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade?LAWD_CD=11710&DEAL_YMD=202611" || echo "연결 실패"
       - name: 실거래가 갱신
         run: python3 update.py site --no-key-ok
         env:
+          SEOUL_OPENAPI_KEY: ${{ !inputs.snapshot && secrets.SEOUL_OPENAPI_KEY || '' }}
           SEOUL_KEY: ${{ !inputs.snapshot && secrets.SEOUL_KEY || '' }}
+          MOLIT_KEY: ${{ !inputs.snapshot && secrets.MOLIT_KEY || '' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

@@ -1,0 +1,63 @@
+name: 서울 25개 자치구 백데이터 (주간·수동)
+on:
+  schedule:
+    - cron: "0 19 * * 0" # 매주 월요일 04:00 KST
+  workflow_dispatch:
+    inputs:
+      districts:
+        description: "자치구 코드(쉼표) 또는 all (서울 25개 전체)"
+        type: string
+        default: "all"
+      sale_from:
+        description: "매매 시작 연도 (기본 2024)"
+        type: string
+        default: "2024"
+      sale_to:
+        description: "매매 끝 연도 (비우면 올해)"
+        type: string
+        default: ""
+      rent_from:
+        description: "전월세 시작 연도 (비우면 최근 3년)"
+        type: string
+        default: ""
+      rent_to:
+        description: "전월세 끝 연도 (비우면 올해)"
+        type: string
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: backdata
+jobs:
+  backdata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: 서울 API 연결 확인 (sample 키)
+        run: curl -sS -m 20 -o /dev/null -w "HTTP %{http_code}\n" "http://openapi.seoul.go.kr:8088/sample/json/tbLnOpendataRtmsV/1/5/2026/11710/" || echo "연결 실패"
+      - name: 서울 전체 자치구 백데이터 수집 (gzip JSON)
+        run: |
+          python3 update.py backdata \
+            --districts "${{ inputs.districts || 'all' }}" \
+            --sale-from "${{ inputs.sale_from || '2024' }}" \
+            --sale-to "${{ inputs.sale_to }}" \
+            --rent-from "${{ inputs.rent_from }}" \
+            --rent-to "${{ inputs.rent_to }}" \
+            --out-dir data/backdata
+        env:
+          SEOUL_OPENAPI_KEY: ${{ secrets.SEOUL_OPENAPI_KEY }}
+          SEOUL_KEY: ${{ secrets.SEOUL_KEY }}
+      - name: 결과 요약
+        if: always()
+        run: |
+          ls -lh data/backdata || true
+          if [ -f data/backdata/manifest.json ]; then
+            python3 -c "import json; m=json.load(open('data/backdata/manifest.json',encoding='utf-8')); print('총', m.get('totalRows'), '건 ·', len(m.get('districts', {})), '개 자치구'); [print(k, v['name'], v['rows'], '건', round(v['bytes']/1024, 1), 'KB') for k, v in m.get('districts', {}).items()]"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seoul-apt-backdata-${{ github.run_number }}
+          path: data/backdata
+          retention-days: 90
