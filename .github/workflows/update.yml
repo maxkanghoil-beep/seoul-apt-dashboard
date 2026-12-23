@@ -1,0 +1,28 @@
+name: 실거래가 매일 갱신
+on:
+  schedule:
+    - cron: "17 21 * * *" # 매일 한국시간 오전 6시 17분
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 update.py site
+        env:
+          MOLIT_KEY: ${{ secrets.MOLIT_KEY }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
