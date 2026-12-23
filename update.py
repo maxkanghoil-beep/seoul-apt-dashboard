@@ -2,6 +2,7 @@
 """국토교통부 실거래가 API에서 거래를 받아 부동산.html에 담는다.
 
 사용법: python update.py [결과 폴더, 기본 site]
+--no-key-ok: 인증키가 없으면 저장된 확인분을 그대로 담는다
 인증키: 환경변수 MOLIT_KEY 또는 같은 폴더의 인증키.txt (저장소에 올리지 말 것)
 하나라도 받지 못하면 결과 파일을 바꾸지 않고 오류로 끝난다.
 """
@@ -24,6 +25,8 @@ KST = timezone(timedelta(hours=9))
 def get_key():
     f = HERE / "인증키.txt"
     key = os.environ.get("MOLIT_KEY", "").strip() or (f.read_text(encoding="utf-8-sig").strip() if f.exists() else "")
+    if not key and "--no-key-ok" in sys.argv:
+        return ""
     if not key:
         sys.exit("인증키가 없습니다. MOLIT_KEY 환경변수나 인증키.txt에 넣어 주세요.")
     return urllib.parse.quote(urllib.parse.unquote(key), safe="")
@@ -69,9 +72,20 @@ def to_row(item, service, gu_name):
             t("dealingGbn" if sale else "contractType"), num(n("buildYear"))]
 
 
+def write_site(out, html):
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "부동산.html").write_text(html, encoding="utf-8")
+    (out / "index.html").write_text('<!DOCTYPE html><html lang="ko"><meta charset="utf-8"><title>서울 아파트 실거래가</title><meta http-equiv="refresh" content="0;url=부동산.html"><a href="부동산.html">대시보드 열기</a></html>', encoding="utf-8")
+
+
 def main():
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else HERE / "site")
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    out = Path(args[0] if args else HERE / "site")
     key, now = get_key(), datetime.now(KST)
+    if not key:
+        write_site(out, (HERE / "부동산.html").read_text(encoding="utf-8"))
+        print("::warning::MOLIT_KEY가 없어 저장된 확인분으로 배포합니다. 실거래가는 갱신되지 않았습니다.")
+        return
     this = now.year * 12 + now.month - 1
     months = range(FULL_FROM * 12, this + 1)
     jobs = [(s, g, m) for g in GU for s in (SALE, RENT) for m in months if s == SALE or m >= 2011 * 12]
@@ -92,9 +106,7 @@ def main():
     html, n = re.subn(r'(<script id="embedded" type="application/json">).*?(</script>)', lambda m: m[1] + data + m[2], html, count=1, flags=re.S)
     if n != 1:
         sys.exit("부동산.html에서 데이터를 넣을 자리를 찾지 못했습니다.")
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "부동산.html").write_text(html, encoding="utf-8")
-    (out / "index.html").write_text('<!DOCTYPE html><html lang="ko"><meta charset="utf-8"><title>서울 아파트 실거래가</title><meta http-equiv="refresh" content="0;url=부동산.html"><a href="부동산.html">대시보드 열기</a></html>', encoding="utf-8")
+    write_site(out, html)
     print(f"{len(rows):,}건 저장, 가장 최근 계약일 {max(r[5] for r in rows)}")
 
 
