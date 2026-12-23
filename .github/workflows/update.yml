@@ -1,32 +1,29 @@
 name: 실거래가 매일 갱신
-on:
-  schedule:
-    - cron: "17 21 * * *" # 매일 한국시간 오전 6시 17분
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency:
-  group: pages
 jobs:
-  update:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - name: API 연결 확인 (인증키 없이 응답 여부만)
-        run: |
-          curl -sS -m 20 -o /dev/null -w "HTTP %{http_code}\n" "https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade?LAWD_CD=11710&DEAL_YMD=202611" || echo "연결 실패"
-      - name: 실거래가 갱신
-        run: python3 update.py site --no-key-ok
-        env:
+      - env:
           MOLIT_KEY: ${{ secrets.MOLIT_KEY }}
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-      - id: deploy
-        uses: actions/deploy-pages@v4
+        run: |
+          cat > c.py <<'P'
+          import os,re,subprocess,urllib.parse,urllib.request,urllib.error
+          raw=os.environ["MOLIT_KEY"]; k=urllib.parse.unquote(raw.strip()); q=urllib.parse.quote(k,safe="")
+          def hide(t):
+              for x in (raw,raw.strip(),k,q): t=t.replace(x,"[KEY]")
+              return re.sub(r"\s+"," ",t)[:300]
+          print("키 형식: 앞뒤공백",raw!=raw.strip(),"/ 중간공백",bool(re.search(r"\s",raw.strip())),"/ 64자리16진수",bool(re.fullmatch(r"[0-9a-f]{64}",k)),"/ base64형",bool(re.fullmatch(r"[A-Za-z0-9+/]{80,}={0,2}",k)))
+          for s in ("RTMSDataSvcAptTrade","RTMSDataSvcAptRent","RTMSDataSvcAptTradeDev"):
+              u=f"https://apis.data.go.kr/1613000/{s}/get{s}?serviceKey={q}&LAWD_CD=11710&DEAL_YMD=202611&numOfRows=1&pageNo=1"
+              try:
+                  r=urllib.request.urlopen(u,timeout=20); print(s,"python",r.status,hide(r.read().decode("utf-8","replace")))
+              except urllib.error.HTTPError as e: print(s,"python",e.code,hide(e.read().decode("utf-8","replace")))
+              except Exception as e: print(s,"python",type(e).__name__)
+              c=subprocess.run(["curl","-sS","-m","20","-w"," HTTP %{http_code}",u],capture_output=True,text=True)
+              print(s,"curl",hide(c.stdout), c.returncode)
+          P
+          python3 c.py
