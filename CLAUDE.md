@@ -22,13 +22,19 @@
 - 송파구 법정동 시군구 코드(LAWD_CD): `11710`
 
 ## 데이터
-- 자동 갱신은 **서울 열린데이터광장**의 부동산 실거래가를 쓴다(사용자가 준 인증키가 이곳의 키, 2026-12-23). 직접 불러오는 CSV는 **국토교통부 실거래가**를 쓴다.
-  - 서울 API: 매매 `tbLnOpendataRtmsV`, 전월세 `tbLnOpendataRentV`. 2024년 접수분부터 제공한다.
+- 자동 갱신은 **서울 열린데이터광장**의 부동산 실거래가를 우선 사용하고(사용자가 준 인증키가 이곳의 키, 2026-12-23), 키가 없을 때만 **국토교통부 실거래가** API로 폴백한다. 직접 불러오는 CSV는 **국토교통부 실거래가**를 쓴다.
+  - 서울 API: 매매 `OA-21275`(`tbLnOpendataRtmsV`), 전월세 `OA-21276`(`tbLnOpendataRentV`). `http://openapi.seoul.go.kr:8088/{키}/json/{서비스}/{시작}/{끝}/{접수연도}/{자치구코드}/` 로 1회 최대 1,000건을 페이지네이션해 받는다. 2024년 접수분부터 제공한다.
+  - 서울 API 필드: `BLDG_USG`(구버전 `HOUSE_TYPE`·`HOUSE_GBN_NM`)가 `아파트`인 행만 담고, 해제(취소) 거래는 `RTRCN_DAY`(구버전 `CNTL_YMD`)가 있으면 해제로 표시한다. 신·구버전 필드명을 함께 읽는다(`THING_AMT`/`OBJ_AMT`, `CTRT_DAY`/`DEAL_YMD`, `ARCH_AREA`/`BLDG_AREA`, `FLR`/`FLOOR`, `ARCH_YR`/`BUILD_YEAR`, `DCLR_SE`/`REQ_GBN`, `NEW_UPDT_YN`/`NEW_RON_SECD`).
+  - 응답 코드 `INFO-200`(데이터 없음)은 빈 연도로 보고 건너뛰며, `INFO-100`·`ERROR-*`(한도 초과 `ERROR-337` 포함)는 기존 파일을 유지하고 실패로 끝난다.
   - 단지 이름이 `성원상떼빌`로 적혀 있어 화면에는 `송파성원상떼빌`로 바꿔 보여준다.
-  - 2024~2025년 전월세는 원자료에 같은 거래가 두 번씩 들어 있어 한 건으로 정리한다.
-  - 구 전체는 쪽을 나눠 받는 동안 일부가 빠질 수 있다(약 0.2%). 기본 단지는 이름으로 한 번에 받아 빠지지 않는다.
+  - 2024~2025년 전월세는 원자료에 같은 거래가 두 번씩 들어 있어 완전히 같은 행은 한 건으로 정리한다.
+  - 구 전체는 쪽을 나눠 받는 동안 일부가 빠질 수 있다(약 0.2%).
   - 공개시스템: https://rt.molit.go.kr
-  - 공공데이터포털 API: 아파트 매매 `RTMSDataSvcAptTrade`, 전월세 `RTMSDataSvcAptRent` (인증키 필요, 시군구 코드 + 계약년월 단위 조회)
+  - 국토교통부 공공데이터포털 API(폴백): 아파트 매매 `RTMSDataSvcAptTrade`, 전월세 `RTMSDataSvcAptRent` (인증키 `MOLIT_KEY`, 시군구 코드 + 계약년월 단위 조회, 매매 2006년~현재·전월세 최근 36개월)
+- 조회 범위는 **송파구(`11710`) 전체 아파트**다. `update.py`의 단지 제한(`KEEP_APT`)은 없앴다. 매매는 2024년~현재 전체 기간, 전월세는 최근 3년을 중복 제거해 모두 담는다.
+- **화면(매일 배포) = 송파구 전체 아파트**(모바일 로딩 속도를 위해 송파구만), **백데이터 = 서울 25개 전체 자치구 아파트**(수동·주간 압축 아카이브) 구조다.
+  - 백데이터: `python3 update.py backdata --districts all --out-dir data/backdata` → 자치구별 gzip JSON(`data/backdata/{자치구코드}.json.gz`)과 `manifest.json`. 행 형식은 대시보드 `embedded` JSON의 `rows`와 같은 12필드 배열이라 그대로 화면에 넣을 수 있다. `--output-json 파일(.gz)`로 전체 자치구 합친 파일도 만들 수 있다.
+  - `.github/workflows/backdata.yml`이 주간·수동으로 실행해 Actions Artifact(90일 보관)로 올린다. `data/backdata/`는 gitignore하며 저장소에는 gzip 파일도 커밋하지 않는다.
 - **매매와 전세를 함께 참조**한다. 같은 단지·비슷한 전용면적끼리 비교하고 전세가율(전세가 ÷ 매매가)을 보여준다.
 - 월세는 보증금과 월세를 나눠 표시하고, 전세 통계에 섞지 않는다.
 - 해제(취소)된 거래는 통계에서 제외한다.
@@ -37,6 +43,8 @@
 
 ### 구현 전 확인할 점
 - 서버가 없으므로 브라우저에서 API를 직접 호출할 수 있는지(CORS) **아직 확인되지 않았다**. 먼저 실제 응답으로 확인한다.
+- 서울 열린데이터광장 API는 `sample` 키로 응답·필드 구성을 확인했고(2026-12-23: `RCPT_YR`·`CGG_NM`·`STDG_NM`·`BLDG_NM`·`CTRT_DAY`·`THING_AMT`·`ARCH_AREA`·`FLR`·`RTRCN_DAY`·`ARCH_YR`·`BLDG_USG`·`DCLR_SE`), 발급 키로 실제 수집한 데이터(송파구 전체 아파트 20,824건)로 화면에도 반영했다. 로컬 단위 테스트는 목 응답으로 한다(`python3 -m unittest discover -s tests`).
+- 클라우드 작업 환경에서는 포트 8088이 막혀 서울 API 실호출 검증은 GitHub Actions에서 한다. 실행 전 sample 키로 응답·필드를 로그에 남긴다.
 - 클라우드 작업 환경에서는 접속을 허용해도 공개시스템(rt.molit.go.kr)이 방화벽 차단 페이지를 돌려줬다(2026-12-23). 차단을 우회하지 말고, 사용자 컴퓨터의 브라우저에서 확인하거나 CSV를 받아 쓴다.
 - 네이버 부동산(fin.land.naver.com)은 robots.txt에서 Claude를 포함한 AI 도구의 접근과 내부 API(`/front-api/v1/`) 자동 수집을 금지한다(2026-12-23 확인). 자동 수집하지 않고, 사용자가 직접 화면을 보고 대조하는 용도로만 쓴다.
 - 사용자는 **오늘 기준 최신 가격**을 원한다. 실거래가는 신고된 거래 중 가장 최근 것을 뜻하며, 화면에 최근 계약일을 함께 표시한다.
@@ -51,15 +59,22 @@
 - **오늘 날짜 기준**으로 최근 거래를 직전 거래, 1년 전, 최고가와 비교한다. 최고가는 어느 기간의 데이터 기준인지 함께 표시한다.
 - 주변 단지 비교는 넣지 않는다(사용자 결정).
 
-- 기본 단지는 2024년 이후 전체, 송파구 다른 단지는 최근 1년을 담는다. 사용자가 2026-12-23에 전달한 18건은 모두 일치했다. 범위와 기준일을 항상 표시하고, 비교할 거래가 없으면 추정하지 않는다.
+- 송파구 전체 아파트를 2024년(서울 API 제공 시작) 이후 전체 기간 담는다. 사용자가 2026-12-23에 전달한 18건은 모두 일치했다. 범위와 기준일을 항상 표시하고, 비교할 거래가 없으면 추정하지 않는다.
 - CSV나 자동 갱신으로 전체 데이터를 받으면 확인분은 합치지 않고 교체한다.
 - KB시세·NSISE·관리비·단지 정보는 출처와 날짜를 따로 표시하고, 실거래가 계산에 쓰지 않는다. 이 값은 자동 갱신되지 않는다.
 
 ## 매일 자동 갱신
-- `update.py`가 서울 열린데이터광장 API에서 거래를 받아 `site/부동산.html`과 `site/index.html`을 만든다. 하나라도 실패하면 기존 파일을 유지한다.
-- `.github/workflows/update.yml`이 매일 한국시간 오전 5시 17분에 실행해 GitHub Pages로 배포한다.
-- 인증키는 GitHub Secrets의 `SEOUL_KEY` 또는 내 컴퓨터의 `인증키.txt`에만 둔다.
+- `update.py`가 서울 열린데이터광장 API(`SEOUL_OPENAPI_KEY` 또는 `SEOUL_KEY`)를 우선 쓰고, 키가 없으면 국토교통부 API(`MOLIT_KEY`)로 폴백해 거래를 받아 `site/부동산.html`과 `site/index.html`을 만든다. 하나라도 실패하면 기존 파일을 유지한다.
+- `.github/workflows/update.yml`이 매일 한국시간 오전 5시 17분에 실행해 **송파구 전체 아파트** 데이터로 GitHub Pages에 배포한다.
+- 인증키는 GitHub Secrets의 `SEOUL_OPENAPI_KEY`(권장; 기존 `SEOUL_KEY`도 인식) 또는 `MOLIT_KEY`, 내 컴퓨터의 `인증키.txt`에만 둔다.
+- 서울 25개 구 전체 백데이터는 `.github/workflows/backdata.yml`(매주 월요일 04:00 KST + 수동 실행, 입력 `districts`·`sale_from`·`sale_to`·`rent_from`·`rent_to`)이 따로 수집해 gzip JSON Artifact로 보관한다. 매일 배포에는 넣지 않는다.
 - 전체 데이터를 받으면 화면의 기본 기간은 최근 1년이다.
+
+## 역할 분담 (중복 실행 금지)
+- **GitHub Actions (`update.yml`, 매일 05:17 KST)**: `SEOUL_OPENAPI_KEY`(또는 `SEOUL_KEY`) 우선, 없으면 `MOLIT_KEY`로 **송파구 전체 아파트** 실거래를 수집해 `site/부동산.html`·`site/index.html`을 GitHub Pages로 배포한다.
+- **GitHub Actions (`backdata.yml`, 주간·수동)**: **서울 25개 자치구 전체 아파트** 백데이터를 gzip JSON으로 수집해 Artifact로 보관한다.
+- **클로드 (`.claude/skills/apt-new-deals`, 매일 07:00 KST)**: `report.py check`로 신규 거래를 확인해, 새 거래가 있는 날만 HTML·PPTX 메일을 보내고 발송 성공 후 `data/sent.json`을 기록한다.
+- **피클**: 실거래 수집·배포·메일 발송을 중복 실행하지 않는다. 장애 감시, 연결 조율, GitHub Actions로 받을 수 없는 웹 전용 정보 보완만 맡는다.
 
 ## 신규 거래 메일
 - `.claude/skills/apt-new-deals` 스킬이 아침 7시 무렵 확인해, **새로 신고된 거래가 있는 날만** 대시보드와 파워포인트를 메일로 보낸다.
