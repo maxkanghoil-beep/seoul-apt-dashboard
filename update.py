@@ -66,6 +66,9 @@ def get_seoul_key():
 
 
 def get_molit_key(allow_missing=False):
+    # 서울 키가 있으면 국토교통부 키(MOLIT_KEY)와 인증키.txt는 읽거나 검사하지 않고 완전히 무시한다
+    if get_seoul_key():
+        return ""
     f = HERE / "인증키.txt"
     key = env_key("MOLIT_KEY") or (f.read_text(encoding="utf-8-sig").strip() if f.exists() else "")
     if not key:

@@ -220,6 +220,22 @@ class SeoulPagingAndDedupTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 update.seoul_fetch_apt(update.SEOUL_SALE, "KEY", 2026)
 
+    def test_merged_default_apt_keeps_sent_baseline(self):
+        """구 전체 결과 + 이름 직접 조회 결과를 합쳐도 겹친 거래가 #2 키를 만들지 않는다(현재 배포 기본 단지 112건 기준)."""
+        template = (ROOT / "부동산.html").read_text(encoding="utf-8")
+        m = re.search(r'<script id="embedded" type="application/json">(.*?)</script>', template, re.S)
+        rows_all = json.loads(m[1])["rows"]
+        mine = [r for r in rows_all if r[3] == "송파성원상떼빌"]
+        sent = set(json.loads((ROOT / "data" / "sent.json").read_text(encoding="utf-8"))["sent"])
+        report = load_report()
+        # collect_seoul이 하는 것처럼 구 전체 + 이름 직접 조회 결과를 합쳤을 때
+        merged = update.dedup_rows(list(rows_all) + list(mine))
+        self.assertEqual(len(merged), len(rows_all))  # 겹친 기본 단지 거래는 하나로 합쳐진다
+        live = [dict(zip(report.FIELDS, r)) for r in merged if r[3] == "송파성원상떼빌" and not r[9]]
+        keys = report.keyed(live)
+        self.assertEqual(len(live), 112)
+        self.assertEqual(set(keys), sent)
+        self.assertTrue(all(k.endswith("#1") for k in keys))
 
 class HtmlInjectionTest(unittest.TestCase):
     def setUp(self):
@@ -390,6 +406,38 @@ class CliTest(unittest.TestCase):
                 mock.patch.object(update, "collect_seoul", return_value=rows):
             update.main(["site", td])
             self.assertTrue((Path(td) / "부동산.html").exists())
+
+    def test_cmd_site_ignores_bad_molit_key_with_seoul_openapi_key(self):
+        rows = [update.to_seoul_sale_row(SALE_NEW, "송파구")]
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": "SKEY", "SEOUL_KEY": "", "MOLIT_KEY": "잘못된 한글 문구"}, clear=False), \
+                mock.patch.object(update, "get_molit_key") as gm, \
+                mock.patch.object(update, "collect_seoul", return_value=rows) as cs, \
+                mock.patch.object(update, "collect_molit") as cm:
+            update.main(["site", td])
+            cs.assert_called_once()
+            cm.assert_not_called()
+            gm.assert_not_called()  # MOLIT_KEY와 인증키.txt는 읽거나 검사하지 않는다
+            written = (Path(td) / "부동산.html").read_text(encoding="utf-8")
+            self.assertIn('"source":"서울 열린데이터광장 부동산 실거래가"', written)
+
+    def test_get_molit_key_ignored_without_reading_file_when_seoul_key_set(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "인증키.txt").write_text("잘못된 한글 문구", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": "SKEY", "SEOUL_KEY": "", "MOLIT_KEY": "잘못된 한글 문구"}, clear=False), \
+                    mock.patch.object(update, "HERE", Path(td)):
+                self.assertEqual(update.get_molit_key(), "")
+            # MOLIT_KEY가 비어 있어도 인증키.txt(공백 포함 문구)를 읽어 검사하지 않는다
+            with mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": "SKEY", "SEOUL_KEY": "", "MOLIT_KEY": ""}, clear=False), \
+                    mock.patch.object(update, "HERE", Path(td)):
+                self.assertEqual(update.get_molit_key(), "")
+
+    def test_invalid_molit_key_still_checked_on_fallback(self):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.dict(os.environ, {"SEOUL_OPENAPI_KEY": "", "SEOUL_KEY": "", "MOLIT_KEY": "잘못된 한글 문구"}, clear=False), \
+                mock.patch.object(update, "HERE", Path(td)):
+            with self.assertRaises(SystemExit):
+                update.get_molit_key()
 
     def test_cmd_site_falls_back_to_molit(self):
         rows = [["매매", "송파구", "가락동", "송파성원상떼빌", 90.7, "2026-12-21", 124000, 0, 7, 0, "중개거래", 2006]]
