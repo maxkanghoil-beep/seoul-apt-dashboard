@@ -509,7 +509,7 @@ class ReportMailTest(unittest.TestCase):
             self.assertIn(f'href="{report.SITE}"', mail)
             self.assertNotIn("부동산.html", mail)
 
-    def run_check(self, td, days=0, sent=None, checked=None, items=(), rows=None):
+    def run_check(self, td, days=0, sent=None, checked=None, items=(), rows=None, extra=None):
         """상태별 결과를 만든다. sent가 None이면 모든 거래를 이미 보낸 것으로 둔다."""
         report, td = load_report(), Path(td)
         now = datetime.now(KST)
@@ -522,7 +522,7 @@ class ReportMailTest(unittest.TestCase):
         live = [dict(zip(report.FIELDS, r)) for r in rows]
         state.write_text(json.dumps({"sent": list(report.keyed(live)) if sent is None else sent}), encoding="utf-8")
         buf = io.StringIO()
-        with mock.patch.object(sys, "argv", ["report.py", "check", "--out", str(td / "o"), "--html", str(page), "--notices", str(page), "--state", str(state)]), contextlib.redirect_stdout(buf):
+        with mock.patch.object(sys, "argv", ["report.py", "check", "--out", str(td / "o"), "--html", str(page), "--notices", str(page), "--state", str(state)] + (["--extra", str(extra)] if extra else [])), contextlib.redirect_stdout(buf):
             report.main()
         res = json.loads(buf.getvalue().strip().splitlines()[-1])
         self.assertEqual(res["subject"], f"부동산 리포트 ({now.date().isoformat()}) 클로드")
@@ -587,6 +587,25 @@ class ReportMailTest(unittest.TestCase):
         self.assertNotIn("모레시작", box)
         for t in ("내일 마감 1건 신청 여부 결정: 내일마감", "내일 접수 시작 1건 공고문 확인: 내일시작", "송파구 공고 0건", "[마감] 내일마감"):
             self.assertIn(t, first)
+
+    def test_extra_analysis_in_mail_and_pptx(self):
+        from pptx import Presentation
+        report = load_report()
+        x = {"formulas": "2번 × 4번", "market": [["서울", "-0.1%"]], "market_src": "보도", "market_url": "https://e.com",
+             "analysis": [{"title": f"분석{i}", "table": [["가", "나"], [["1", "2"]]], "paras": ["가" * 320]} for i in range(5)],
+             "ideas": [["전세", f"아이디어{i}", "나" * 100, "다" * 100, "라" * 100] for i in range(10)]}
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "x.json"
+            f.write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
+            res, mail = self.run_check(td, items=[self.notice(name=f"공고{i}") for i in range(8)], extra=f)
+            sl = [s.shapes.title.text_frame.text for s in Presentation(res["attachments"][0]).slides]
+            f.write_text(json.dumps({**x, "ideas": x["ideas"][:9]}, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                report.load_extra(f)
+        for t in (report.GENIUS, "분석4", report.IDEAS + " 10가지", "10. [전세] 아이디어9"):
+            self.assertIn(t, mail)
+        self.assertIn("분석4", sl)
+        self.assertEqual(sl[-1], report.IDEAS + " 9~10 / 10")
 
     def test_tomorrow_box_empty(self):
         with tempfile.TemporaryDirectory() as td:

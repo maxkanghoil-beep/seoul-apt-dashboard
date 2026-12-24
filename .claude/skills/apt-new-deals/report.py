@@ -175,13 +175,25 @@ def brief(status, new, cancelled, saved, notice, today):
 where = lambda i: " ".join(x for x in (i["gu"], i["place"]) if x) or "미확인"
 
 
-def make_mail(new, cancelled, a, saved, first, source, tops=(), notice=None, head=None):
+GENIUS, IDEAS = "천재적 사고 공식(2개 혼합 분석)", "청약·매매·전세 실행 아이디어"
+CAUTION = "공식에 넣은 점수는 판단값이며 가격 예측이 아닙니다. 계약과 신청 전에는 공고문과 전문가 확인이 필요합니다."
+
+
+def load_extra(path):
+    """그날 쓴 분석을 읽는다. 분석 1,500자, 아이디어 10개와 3,000자를 채우지 못하면 멈춘다."""
+    x = json.loads(path.read_text(encoding="utf-8"))
+    n, m = sum(len(p) for a in x["analysis"] for p in a["paras"]), sum(len(t) for i in x["ideas"] for t in i[1:])
+    if len(x["analysis"]) < 5 or n < 1500 or len(x["ideas"]) < 10 or m < 3000:
+        sys.exit(f"분석이 기준보다 짧습니다: 분석 {len(x['analysis'])}장 {n}자, 아이디어 {len(x['ideas'])}개 {m}자")
+    return x
+
+
+def make_mail(new, cancelled, a, saved, first, source, tops=(), notice=None, head=None, extra=None):
     e = html.escape
-    td = 'style="padding:8px 10px;border-bottom:1px solid #ddd;text-align:left"'
     # 칸이 (문장, 색) 이면 굵은 색 글자로 쓴다
     cell = lambda c: f'<b style="color:#{c[1]}">{e(c[0])}</b>' if isinstance(c, tuple) else e(c)
-    table = lambda head, body: ('<table style="border-collapse:collapse;font-size:15px;color:#191919"><tr>' + "".join(f"<th {td}>{e(h)}</th>" for h in head) + "</tr>"
-                                + "".join("<tr>" + "".join(f"<td {td}>{cell(c)}</td>" for c in r) + "</tr>" for r in body) + "</table>")
+    table = lambda head, body: ('<table border="1" cellpadding="8" style="border-collapse:collapse;border-color:#ddd;font-size:15px;color:#191919;text-align:left"><tr>' + "".join(f"<th>{e(h)}</th>" for h in head) + "</tr>"
+                                + "".join("<tr>" + "".join(f"<td>{cell(c)}</td>" for c in r) + "</tr>" for r in body) + "</table>")
     deals = lambda l: table(["계약일", "유형", "면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), memo(r)] for r in l])
     h3 = lambda s: f'<p style="font-size:18px;margin:24px 0 8px"><b>{e(s)}</b></p>'
     p = []
@@ -201,6 +213,19 @@ def make_mail(new, cancelled, a, saved, first, source, tops=(), notice=None, hea
         p.append(table(["공고", "위치", "유형", "규모", "접수", "핵심 조건", "확인"], [[((f"[{i['tag']}] " if i["tag"] else "") + i["name"], c := RED if i["tag"] == "마감임박" else NAVY), where(i), i["type"], i["size"] or "미확인", (i["when"], c), i["cond"] or "공고문 확인", i["src"]] for i in notice["items"]])
                  if notice["items"] else "<p>접수가 남은 공고가 없습니다.</p>")
         p.append(f"<p>{dot(notice['checked'])} 확인. 신청 전에 공고문을 꼭 확인하세요. 원문 링크는 대시보드에 있습니다.</p>")
+    if extra:
+        if extra.get("market"):
+            p += [h3("시장 배경"), table(["항목", "내용"], extra["market"]), f'<p style="font-size:13px;color:#444">{e(extra["market_src"])} <a href="{e(extra["market_url"])}" style="color:#{NAVY}">기사</a></p>']
+        p += [h3(GENIUS), f"<p>사용한 공식: <b>{e(extra['formulas'])}</b></p>"]
+        for x in extra["analysis"]:
+            p.append(f'<p style="font-size:16px;margin:18px 0 6px;color:#{NAVY}"><b>{e(x["title"])}</b></p>')
+            if x.get("table"):
+                p.append(table(*x["table"]))
+            p += [f'<p style="line-height:1.6;margin:8px 0">{e(t)}</p>' for t in x["paras"]]
+        p.append(h3(f"{IDEAS} {len(extra['ideas'])}가지"))
+        for i, (g, t, why, do, chk) in enumerate(extra["ideas"], 1):
+            p.append(f'<p style="line-height:1.6;margin:0 0 14px"><b style="font-size:16px;color:#{NAVY}">{i}. [{e(g)}] {e(t)}</b><br><b>근거</b> {e(why)}<br><b>실행</b> {e(do)}<br><b>확인</b> {e(chk)}</p>')
+        p.append(f"<p>{CAUTION}</p>")
     if a:
         if new:
             p += [h3("새로 신고된 거래"), deals(new[:30])]
@@ -218,7 +243,7 @@ def make_mail(new, cancelled, a, saved, first, source, tops=(), notice=None, hea
     return "\n".join(p)
 
 
-def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, head=None):
+def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, head=None, extra=None):
     from lxml import etree
     from pptx import Presentation
     from pptx.chart.data import CategoryChartData
@@ -426,6 +451,31 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
     s = slide("최근 계약된 거래", src + " · 신고 기한 때문에 최근 거래는 아직 빠져 있을 수 있음")
     table(s, 1.5, [1.9, 1.3, 2.7, 1.2, 3.0, 2.0], ["계약일", "유형", "전용면적", "층", "금액", "비고"], [[dot(r["date"]), r["type"], area(r), f"{r['floor']}층", amount(r), memo(r)] for r in l])
     prs.core_properties.title, prs.core_properties.author = "송파성원상떼빌 실거래가", ""
+    if extra:
+        if extra.get("market"):
+            s = slide("시장 배경: 최근 주간 동향", extra["market_src"])
+            table(s, 1.6, [3.6, 8.5], ["항목", "내용"], extra["market"], 16, .7)
+        for i, x in enumerate(extra["analysis"], 1):
+            s = slide(x["title"], f"{GENIUS} {i}/{len(extra['analysis'])} · {extra['formulas']} · 점수는 판단값")
+            y = 1.5
+            if x.get("table"):
+                h, l = x["table"]
+                table(s, y, [12.1 / len(h)] * len(h), h, l, 14, .5)
+                y += .5 * (len(l) + 1) + .35
+            for t in x["paras"]:
+                text(s, .6, y, 12.1, 1.2, t, 16)
+                y += .3 * -(-len(t) // 52) + .3
+        for k in range(0, len(extra["ideas"]), 2):
+            n = len(extra["ideas"])
+            s = slide(f"{IDEAS} {k + 1}~{min(k + 2, n)} / {n}", CAUTION)
+            for j, (g, t, why, do, chk) in enumerate(extra["ideas"][k:k + 2]):
+                y = 1.45 + j * 2.75
+                text(s, .6, y, 12.1, .4, f"{k + j + 1}. [{g}] {t}", 19, True, NAVY)
+                y += .5
+                for l, v in (("근거", why), ("실행", do), ("확인", chk)):
+                    text(s, .6, y, .8, .3, l, 15, True)
+                    text(s, 1.4, y, 11.3, .8, v, 15)
+                    y += .29 * -(-len(v) // 52) + .13
     prs.save(path)
 
 
@@ -436,7 +486,9 @@ def main():
     ap.add_argument("--html", type=Path)
     ap.add_argument("--state", type=Path, default=STATE)
     ap.add_argument("--notices", type=Path, default=notices.PAGE, help="청약 공고를 읽을 부동산.html")
+    ap.add_argument("--extra", type=Path, help="그날 쓴 사고 공식 분석과 실행 아이디어 JSON")
     o = ap.parse_args()
+    extra = load_extra(o.extra) if o.extra else None
     o.out.mkdir(parents=True, exist_ok=True)
     pending = o.out / "pending.json"
     say = lambda **k: print(json.dumps(k, ensure_ascii=False))
@@ -452,7 +504,7 @@ def main():
     def not_ready(reason):
         # 거래 자료가 없어도 메일은 보낸다. 파워포인트는 만들 수 없고, 기록(mark)도 하지 않는다
         tops = headlines("not_ready", [], [], None, notice, today)
-        mail.write_text(make_mail([], [], None, None, "", "", tops, notice, brief("not_ready", [], [], None, notice, today)), encoding="utf-8")
+        mail.write_text(make_mail([], [], None, None, "", "", tops, notice, brief("not_ready", [], [], None, notice, today), extra), encoding="utf-8")
         say(status="not_ready", reason=reason, top=[t for t, _ in tops], **done, attachments=[])
 
     try:
@@ -477,8 +529,8 @@ def main():
     tops = headlines(status, new, cancelled, saved, notice, today)
     head = brief(status, new, cancelled, saved, notice, today)
     deck = o.out / f"송파성원상떼빌_실거래가_{today:%Y%m%d}.pptx"
-    mail.write_text(make_mail(new, cancelled, a, saved, first, source, tops, notice, head), encoding="utf-8")
-    make_pptx(deck, new, a, rows, saved, first, source, tops, notice, head)
+    mail.write_text(make_mail(new, cancelled, a, saved, first, source, tops, notice, head, extra), encoding="utf-8")
+    make_pptx(deck, new, a, rows, saved, first, source, tops, notice, head, extra)
     if deck.stat().st_size > MAX_ATTACH:
         sys.exit(f"파워포인트가 {deck.stat().st_size:,}바이트로 첨부 한도(7.5MB)를 넘습니다.")
     say(status=status, count=len(new), total=len(live), saved=saved.isoformat(), top=[t for t, _ in tops], **done, attachments=[str(deck)])
