@@ -502,7 +502,7 @@ class ReportMailTest(unittest.TestCase):
             res = json.loads(buf.getvalue().strip().splitlines()[-1])
             self.assertEqual(res["status"], "new")
             self.assertEqual(res["link"], report.SITE)
-            self.assertEqual(len(res["attachments"]), 1)
+            self.assertEqual([Path(f).suffix for f in res["attachments"]], [".pptx", ".txt"])
             self.assertTrue(res["attachments"][0].endswith(".pptx"))
             self.assertFalse((out / "부동산.html").exists())
             mail = (out / "mail.html").read_text(encoding="utf-8")
@@ -557,11 +557,12 @@ class ReportMailTest(unittest.TestCase):
         self.assertTrue(mail.startswith("<div"))
         order = [mail.index(t) for t in ("3초 결론", "① 오늘 결론", "② 직전 대비:</b> 변동 없음", "③ 내일 할 일", "(1)", "(2)", "(3)", "송파구 우선: 송파구 공고 1건", "내일 공고 예고 (D-1", "margin:0 0 6px;color:#0B4F9C\"><b>송파성원", "대시보드 열기", "진행 중인 서울·경기 청약 1건")]
         self.assertEqual(order, sorted(order))
-        self.assertEqual([t for t, _, _ in sl[:3]], ["3초 결론", "진행 중인 서울·경기 청약 1건", "송파성원상떼빌 요약"])
+        self.assertEqual([t for t, _, _ in sl[:3]], ["3초 결론", "01 SUMMARY · 서울·경기 청약", "진행 중인 서울·경기 청약 1건"])
         self.assertEqual(sl[-1][0], "최근 계약된 거래")
         self.assertIn("송파구 우선: 송파구 공고 1건", sl[0][1])
-        self.assertIn("송파성원상떼빌 신규 거래 변동 없음", sl[2][1])
-        self.assertEqual(sl[2][2], 0)
+        summary = next(x for x in sl if x[0] == "송파성원상떼빌 요약")
+        self.assertIn("송파성원상떼빌 신규 거래 변동 없음", summary[1])
+        self.assertEqual(summary[2], 0)
 
     def test_pptx_first_slide_has_dashboard_hyperlink(self):
         from pptx import Presentation
@@ -591,21 +592,31 @@ class ReportMailTest(unittest.TestCase):
     def test_extra_analysis_in_mail_and_pptx(self):
         from pptx import Presentation
         report = load_report()
-        x = {"formulas": "2번 × 4번", "market": [["서울", "-0.1%"]], "market_src": "보도", "market_url": "https://e.com",
-             "analysis": [{"title": f"분석{i}", "table": [["가", "나"], [["1", "2"]]], "paras": ["가" * 320]} for i in range(5)],
+        x = {"formulas": "2번 × 4번", "market": [["서울", "-0.1%"]], "market_src": "보도", "market_url": "https://e.com", "sources": [["청약홈", "https://e.com/a"]], "todo": [["12.28", "접수", "접수증 저장"]],
+             "analysis": [{"title": f"분석{i}", "table": [["가", "나"], [["1", "2"]]], "paras": ["반대 시나리오" + "가" * 320]} for i in range(5)],
              "ideas": [["전세", f"아이디어{i}", "나" * 100, "다" * 100, "라" * 100] for i in range(10)]}
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "x.json"
             f.write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
             res, mail = self.run_check(td, items=[self.notice(name=f"공고{i}") for i in range(8)], extra=f)
             sl = [s.shapes.title.text_frame.text for s in Presentation(res["attachments"][0]).slides]
+            links = [r.hyperlink.address for sh in Presentation(res["attachments"][0]).slides[-1].shapes if sh.has_table for c in sh.table.iter_cells() for p in c.text_frame.paragraphs for r in p.runs]
+            script = Path(res["attachments"][1]).read_text(encoding="utf-8")
             f.write_text(json.dumps({**x, "ideas": x["ideas"][:9]}, ensure_ascii=False), encoding="utf-8")
             with self.assertRaises(SystemExit):
                 report.load_extra(f)
         for t in (report.GENIUS, "분석4", report.IDEAS + " 10가지", "10. [전세] 아이디어9"):
             self.assertIn(t, mail)
         self.assertIn("분석4", sl)
-        self.assertEqual(sl[-1], report.IDEAS + " 9~10 / 10")
+        self.assertEqual(sl[-3:], [report.IDEAS + " 9~10 / 10", "실전 카드: 날짜별 할 일", "Sources: 인용한 원문"])
+        self.assertIn("https://e.com/a", links)
+        for t in ("이전 텍스트를 모두 대신합니다", "[1-1]", f"- {len(sl)}쪽: Sources", "[ ] 12.28: 접수 (완료 기준: 접수증 저장)", "[9-1]", "[11]"):
+            self.assertIn(t, script)
+
+    def test_old_mark_and_dday(self):
+        r, d = load_report(), datetime(2026, 12, 25).date()
+        self.assertEqual([r.old_mark(x, d) for x in ("2026-12-24", "2026-12-23", "2025-09-09")], ["", " [구버전 · 12/23]", " [구버전 · 25/09/09]"])
+        self.assertEqual([r.dday(dict(start=a, end=b), d) for a, b in (("2026-12-28", "2026-12-30"), ("2026-12-21", "2027-01-05"), ("", "2026-12-25"))], ["접수 D-3", "마감 D-11", "오늘 마감"])
 
     def test_tomorrow_box_empty(self):
         with tempfile.TemporaryDirectory() as td:
@@ -615,7 +626,7 @@ class ReportMailTest(unittest.TestCase):
     def test_new_deal_shows_table_in_summary(self):
         with tempfile.TemporaryDirectory() as td:
             res, mail = self.run_check(td, sent=[])
-            sl = self.slides(res)[2]
+            sl = next(x for x in self.slides(res) if "새로 신고된" in x[0])
         self.assertEqual((sl[0], sl[2]), ("송파성원상떼빌, 새로 신고된 거래 1건", 1))
         self.assertIn("신규 신고 거래 1건", mail)
 
@@ -631,7 +642,7 @@ class ReportMailTest(unittest.TestCase):
     def test_unchecked_data_is_not_called_unchanged(self):
         with tempfile.TemporaryDirectory() as td:
             res, mail = self.run_check(td, days=1, checked="2020-01-01")
-            self.assertEqual((res["status"], len(res["attachments"])), ("stale", 1))
+            self.assertEqual((res["status"], len(res["attachments"])), ("stale", 2))
         self.assertIn("갱신 지연", res["top"][0])
         self.assertIn("확인 지연", res["top"][1])
         self.assertNotIn("변동 없음", mail)

@@ -33,7 +33,7 @@ gh api -X POST repos/{owner}/{repo}/actions/workflows/update.yml/dispatches -f r
 1. 저장소를 최신으로 받는다: `git pull --ff-only origin main`. `python-pptx`가 없으면 `pip install python-pptx`.
 2. 확인한다: `python3 .claude/skills/apt-new-deals/report.py check --out <임시 폴더>`. 이어서 그 수치로 오늘의 분석을 쓰고 `--extra <분석.json>`을 붙여 한 번 더 실행한다. 메일과 PPTX에 함께 들어가고 PPTX는 20장 이상이 된다.
    - 사고 공식 10개(예약 지침에 있음) 중 2개를 골라 섞는다. 분석은 5장·1,500자 이상, 실행 아이디어는 10개·3,000자 이상이며 모자라면 프로그램이 멈춘다.
-   - 형식: `{"formulas": "", "market": [["항목", "내용"]], "market_src": "", "market_url": "", "analysis": [{"title": "", "table": [["머리"], [["칸"]]], "paras": [""]}], "ideas": [["청약|매매|전세", "제목", "근거", "실행", "확인"]]}`. `market`과 `table`은 없어도 된다.
+   - 형식: `{"formulas": "", "market": [["항목", "내용"]], "market_src": "", "market_url": "", "analysis": [{"title": "", "table": [["머리"], [["칸"]]], "paras": [""]}], "ideas": [["청약|매매|전세", "제목", "근거", "실행", "확인"]], "todo": [["날짜", "할 일", "완료 기준"]], "unknown": ["미확인 항목"], "sources": [["자료", "https://주소"]]}`. 분석 안에 "반대 시나리오"로 시작하는 문단과 `sources`가 꼭 있어야 한다. `market`과 `table`은 없어도 된다.
    - 숫자는 확인한 실거래·공고·보도만 쓰고 출처를 적는다. 공식의 점수는 판단값이라고 밝힌다. 가격을 예측하지 않는다.
 3. 마지막 줄 JSON의 `status`에 따라 처리한다.
 
@@ -48,12 +48,14 @@ gh api -X POST repos/{owner}/{repo}/actions/workflows/update.yml/dispatches -f r
 ### 발송 절차 (매일)
 메일과 PPTX는 프로그램이 만든다. 순서를 바꾸거나 문장을 고치지 않는다.
 - 메일: 3초 결론(① 오늘 결론 ② 직전 대비 ③ 내일 할 일 3가지) → 송파구 우선 한 줄 → 내일 공고 예고(D-1) → 변동 문구 → 대시보드 링크 → 진행 중인 서울·경기 청약 → 신규 거래
-- PPTX: 3초 결론(1페이지, 오른쪽 위에 클릭 가능한 `대시보드: https://maxkanghoil-beep.github.io/seoul-apt-dashboard/` 링크) → 서울·경기 청약 공고 표(7건마다 한 장) → 송파성원상떼빌 요약 → 가격 변화 → 3년 추이 → 전세가율 → 최근 거래 → 시장 배경 → 사고 공식 분석 → 실행 아이디어
+- PPTX(20장 이상): 3초 결론(1페이지, 오른쪽 위에 클릭 가능한 `대시보드: https://maxkanghoil-beep.github.io/seoul-apt-dashboard/` 링크) → 01 SUMMARY(KPI 카드) → 서울·경기 청약 공고 표(7건마다 한 장, D-day) → 02 DEEP DIVE → 송파성원상떼빌 요약 → 가격 변화 → 3년 추이 → 전세가율 → 최근 거래 → 시장 배경 → 사고 공식 분석 → 03 실행 아이디어 → 날짜별 실전 카드 → Sources
+- 검토 스크립트(TXT): PPTX와 함께 만들어진다. 형식을 바꾸면 `data/report_history.json` 맨 위에 `[날짜, 내용, [장 제목에 든 말]]`을 더한다.
+- 이틀 이상 지난 거래와 통계에는 `[구버전 · MM/DD]`가 붙는다. `market` 항목에는 직접 적는다.
 - 신규 거래가 없으면 거래 표 대신 "송파성원상떼빌 신규 거래 변동 없음" 한 줄만 쓴다. 최근 거래로 채우지 않는다.
 
  "변동 없음"은 오늘 확인한 경우에만 나온다. 확인하지 못한 날에 직접 "변동 없음"이라고 쓰지 않는다.
 1. 보낸 메일함에서 JSON의 `subject`(`부동산 리포트 (YYYY-MM-DD) 클로드`)와 같은 제목을 찾는다. 이미 있으면 다시 보내지 않고 4번으로 간다.
-2. `mail` 파일 내용을 그대로 본문(HTML)으로, `subject` 제목으로 보낸다. 첨부는 JSON의 `attachments`에 든 **PPTX 파일 하나만** 붙인다. `부동산.html`(약 7.6MB)은 Gmail 첨부 용량 제한(인코딩 포함 10MB, 약 7.5MB) 때문에 **첨부하지 않는다**. 대신 본문에 크게 들어 있는 웹 배포 링크(`https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`)로 대시보드를 본다.
+2. `mail` 파일 내용을 그대로 본문(HTML)으로, `subject` 제목으로 보낸다. 첨부는 JSON의 `attachments`에 든 **PPTX와 검토 스크립트(TXT) 두 개만** 붙인다. 파일명은 `부동산_리포트 MMDDHHMM.pptx`, `부동산_리포트 검토 스크립트 MMDDHHMM.txt`다. `부동산.html`(약 7.6MB)은 Gmail 첨부 용량 제한(인코딩 포함 10MB, 약 7.5MB) 때문에 **첨부하지 않는다**. 대신 본문에 크게 들어 있는 웹 배포 링크(`https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`)로 대시보드를 본다.
 3. 받는 주소는 예약 작업이나 사용자가 지정한 주소만 쓴다. 공개 저장소이므로 주소를 파일에 적지 않는다.
 
 ### 4. 기록
@@ -70,5 +72,5 @@ git add data/sent.json 부동산.html && git commit -m "보낸 거래 기록" &&
 - 숫자를 직접 고치거나 추정해 채우지 않는다. 프로그램 결과만 쓴다.
 - 신규 거래는 "새로 신고된 거래"다. 계약일은 며칠에서 한 달 전일 수 있다.
 - **PPTX 1페이지(표지·3초 결론)에는 공개 대시보드 링크 `대시보드: https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`를 클릭 가능한 하이퍼링크로 반드시 넣는다.**
-- **메일에는 `부동산.html`(약 7.6MB)을 첨부하지 않는다.** 용량 제한 때문에 본문에 웹 배포 링크 `https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`를 크게 넣고, PPTX(7.5MB 이하)만 첨부한다. `report.py check`의 `attachments`에도 PPTX 파일 하나만 들어 있다.
+- **메일에는 `부동산.html`(약 7.6MB)을 첨부하지 않는다.** 용량 제한 때문에 본문에 웹 배포 링크 `https://maxkanghoil-beep.github.io/seoul-apt-dashboard/`를 크게 넣고, PPTX(권장 2MB 이하, 5MB 미만)와 검토 스크립트만 첨부한다.
 - 보낸 뒤 신규 건수, 발송 시각(KST), messageId를 짧게 알린다.
