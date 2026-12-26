@@ -10,7 +10,7 @@ report.py mark --out 폴더                  발송이 끝난 뒤 보낸 거래�
 마지막 줄에 JSON을 출력한다. status: new / none / baseline / stale / not_ready
 stale은 오늘 갱신된 데이터가 아닌 경우, not_ready는 거래 자료를 읽지 못한 경우(PPTX 없음)다.
 """
-import argparse, html, json, re, sys, urllib.request
+import argparse, html, json, re, sys, urllib.request, zipfile
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -58,6 +58,22 @@ def dday(i, today=None):
     k = "접수" if i["start"] and i["start"] > today.isoformat() else "마감"
     n = (date.fromisoformat(i["start"] if k == "접수" else i["end"]) - today).days
     return f"{k} D-{n}" if n else "오늘 마감"
+
+
+FIXED = {"01-01", "03-01", "05-05", "06-06", "08-15", "10-03", "10-09", "12-25"}  # 양력 공휴일만. 설·추석과 대체공휴일은 빠진다
+
+
+def countdown(items, today):
+    """접수나 마감이 가까운 순서로 [공고, 다음 일정, D-Day, 그 전 평일 수, 할 일]."""
+    out = []
+    for i in items:
+        start = bool(i["start"] and i["start"] > today.isoformat())
+        d = date.fromisoformat(i["start"] if start else i["end"])
+        n = (d - today).days
+        free = sum(x.weekday() < 5 and f"{x:%m-%d}" not in FIXED for x in (today + timedelta(days=k) for k in range(1, n)))
+        out.append((d, [i["name"], f"{d:%m.%d} {'접수 시작' if start else '마감'}", f"D-{n}" if n else "오늘", f"{free}일",
+                        "지금 결정, 전화 문의할 평일 없음" if not free else "평일 안에 자격과 자금 확인" if free <= 4 else "공고문 먼저 읽기"], i))
+    return sorted(out, key=lambda x: x[0])
 
 
 def load(text):
@@ -140,11 +156,11 @@ def headlines(status, new, cancelled, saved, notice, today):
 
 
 def load_notices(page, today):
-    """대시보드의 청약 공고 중 접수가 남은 것을 송파구, 마감임박, 신규, 접수일 순으로 준다. 읽지 못하면 None."""
+    """대시보드의 청약 공고 중 접수가 남은 것(사흘 안에 끝나면 마감임박)을 송파구, 마감임박, 신규, 접수일 순으로 준다. 읽지 못하면 None."""
     try:
         data = json.loads(notices.SLOT.search(page.read_text(encoding="utf-8"))[2])
         s = notices.summary(data, today.isoformat())
-        items = [{**i, "tag": "마감임박" if i["name"] in s["soon"] else "신규" if i["name"] in s["new"] else ""} for i in data["items"] if i["end"] >= today.isoformat()]
+        items = [{**i, "tag": "마감임박" if i["end"] <= (today + timedelta(days=3)).isoformat() else "신규" if i["name"] in s["new"] else ""} for i in data["items"] if i["end"] >= today.isoformat()]
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"청약 공고를 읽지 못함: {e}", file=sys.stderr)
         return None
@@ -240,6 +256,8 @@ def make_mail(new, cancelled, a, saved, first, source, tops=(), notice=None, hea
             if x.get("table"):
                 p.append(table(*x["table"]))
             p += [f'<p style="line-height:1.6;margin:8px 0">{e(t)}</p>' for t in x["paras"]]
+        if extra.get("rr"):
+            p += [h3("R:R 의사결정표"), table(*extra["rr"]), "<p>보상과 위험은 1~10 판단값이고, R:R은 보상 ÷ 위험입니다.</p>"]
         p.append(h3(f"{IDEAS} {len(extra['ideas'])}가지"))
         for i, (g, t, why, do, chk) in enumerate(extra["ideas"], 1):
             p.append(f'<p style="line-height:1.6;margin:0 0 14px"><b style="font-size:16px;color:#{NAVY}">{i}. [{e(g)}] {e(t)}</b><br><b>근거</b> {e(why)}<br><b>실행</b> {e(do)}<br><b>확인</b> {e(chk)}</p>')
@@ -419,6 +437,10 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
                 table(s, y + .1, [2.7, 1.9, 1.6, 1.6, 2.1, 2.2], ["공고", "위치", "유형", "규모", "접수", "핵심 조건"],
                       [[((f"[{i['tag']}] " if i["tag"] else "") + i["name"], c := RED if i["tag"] == "마감임박" else NAVY, i["url"]), where(i), i["type"], i["size"] or "미확인", (f"{i['when']} ({dday(i)})", c),
                         (i["cond"] or "공고문 확인") + (" · 원문 미확인" if "미확인" in i["src"] else "")] for i in items[k:k + 7]], 11, .55)
+        if items:
+            s = slide("D-Day 카운터: 가까운 일정부터", f"{dot(notice['checked'])} 확인 · 평일 수는 내일부터 전날까지, 양력 공휴일 제외")
+            table(s, 1.4, [4.2, 1.9, 1.1, 1.3, 3.6], ["공고", "다음 일정", "D-Day", "그 전 평일", "할 일"],
+                  [[((f"[{i['tag']}] " if i["tag"] else "") + v[0], RED if i["tag"] == "마감임박" else NAVY, i["url"]), v[1], (v[2], RED if i["tag"] == "마감임박" else NAVY), *v[3:]] for _, v, i in countdown(items, datetime.now(KST).date())[:11]], 12, .45)
     # 단지 요약
     s = chapter("02", "DEEP DIVE · 송파성원상떼빌", "실거래 요약부터 혼합 분석까지")
     cards(s, 1.8, [(f"{c['band']}㎡대 {c['type']}", won(c["last"]["price"]), INK, (dot(c["last"]["date"]) + old_mark(c["last"]["date"]))) for c in sorted(a["change"], key=lambda c: c["days"])[:4]])
@@ -483,7 +505,7 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
     if a["ratio"]:
         l = a["ratio"][-10:] if len(a["ratio"]) > 10 else a["ratio"]
         hi = max(l, key=lambda x: x[1])
-        s = slide(f"전세가율은 {hi[0]}㎡대가 {hi[1]:.1f}%로 가장 높습니다" if len(l) > 1 else f"{hi[0]}㎡대 전세가율은 {hi[1]:.1f}%입니다", src + " · 최근 1년 전세 중위가 ÷ 매매 중위가, 매매와 전세의 계약 시기는 다를 수 있음")
+        s = slide(f"전세가율은 {hi[0]}㎡대가 {hi[1]:.1f}%로 가장 높습니다" if len(l) > 1 else f"{hi[0]}㎡대 전세가율은 {hi[1]:.1f}%입니다", src + f" · 최근 1년 중위가끼리 비교, 최근 계약 매매{old_mark(med['매매']) or ' ' + med['매매']} 전세{old_mark(med['전세']) or ' ' + med['전세']}")
         cd = CategoryChartData(number_format='0.0"%"')
         cd.categories = [f"{b}㎡대" for b, _ in l]
         cd.add_series("전세가율", [round(v, 1) for _, v in l])
@@ -517,7 +539,13 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
                 y += .5 * (len(l) + 1) + .35
             for t in x["paras"]:
                 text(s, .6, y, 12.1, 1.2, t, 16)
-                y += .3 * -(-len(t) // 52) + .3
+                y += .3 * -(-len(t) // 60) + .2
+            if y > 7.05:
+                sys.exit(f"글이 장 아래로 넘칩니다. 표나 문단을 줄이세요: {x['title']}")
+        if extra.get("rr"):
+            s = slide("R:R 의사결정표", "R:R은 보상 ÷ 위험, 1~10 판단값이며 수익 예측이 아님")
+            h, l = extra["rr"]
+            table(s, 1.5, [2.7, .9, .9, .9, 4.3, 2.4], h, l, 14, .75)
         s = chapter("03", "실행 아이디어", CAUTION)
         for i, g in enumerate(("청약", "매매", "전세")):
             text(s, .6 + i * 4.1, 1.8, 3.8, .4, g, 22, True, NAVY)
@@ -539,14 +567,44 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
             s = slide("실전 카드: 날짜별 할 일", "끝낸 일은 완료 기준으로 확인")
             table(s, 1.5, [2.4, 5.6, 4.1], ["날짜", "할 일", "완료 기준"], extra["todo"], 14, .55)
         s = slide("Sources: 인용한 원문", f"{stamp} 기준 · {CAUTION}")
-        table(s, 1.5, [4.6, 7.5], ["자료", "주소 (누르면 열림)"], [[n, (u, NAVY, u)] for n, u in extra["sources"]], 12, .48)
+        table(s, 1.5, [4.6, 7.5], ["자료", "주소 (누르면 열림)"], [[n, (u, NAVY, u)] for n, u in extra["sources"]], 12, min(.48, 5.2 / (len(extra["sources"]) + 1)))
     for i, s in enumerate(prs.slides, 1):
         text(s, 12.1, 6.95, .6, .3, str(i), 11, color=SUB, align=PP_ALIGN.RIGHT)
     prs.save(path)
     return [s.shapes.title.text_frame.text for s in Presentation(path).slides]
 
 
-def make_script(now, titles, status, new, a, saved, source, notice, extra, size, history):
+def media(path):
+    with zipfile.ZipFile(path) as z:
+        return [(i.filename.split("/")[-1], i.file_size) for i in z.infolist() if "/media/" in i.filename]
+
+
+def page_notes(path):
+    """쪽마다 (제목, 핵심, 출처와 주의). 실제 PPTX에서 읽으므로 쪽 번호가 어긋나지 않는다."""
+    from pptx import Presentation
+    out, links = [], 0
+    for sl in Presentation(path).slides:
+        body, note = [], ""
+        for sh in sl.shapes:
+            if sh.has_text_frame and sh != sl.shapes.title:
+                t = sh.text_frame.text.strip()
+                links += sum(bool(r.hyperlink.address) for p in sh.text_frame.paragraphs for r in p.runs)
+                if sh.top > 6_300_000 and "수신" in t:
+                    note = t
+                elif t and not t.isdigit():
+                    body.append(t)
+            elif sh.has_table:
+                links += sum(bool(r.hyperlink.address) for c in sh.table.iter_cells() for p in c.text_frame.paragraphs for r in p.runs)
+                body += [" / ".join(c.text for c in r.cells) for r in list(sh.table.rows)[1:4]]
+            elif sh.has_chart:
+                pl = sh.chart.plots[0]
+                body += [f"{x.name} " + ", ".join(f"{c} {v:g}" for c, v in zip(pl.categories, x.values) if v is not None) for x in pl.series]
+        text = " | ".join(body)
+        out.append((sl.shapes.title.text_frame.text, text if len(text) <= 330 else text[:330].rsplit(" ", 1)[0] + " …", note))
+    return out, links
+
+
+def make_script(now, titles, status, new, a, saved, source, notice, extra, size, history, deck):
     """PPTX와 함께 보내는 검토 스크립트. 쪽 번호는 실제 장 제목에서 찾는다."""
     pages = lambda k: ", ".join(str(i) for i, t in enumerate(titles, 1) if any(x in t for x in k)) or "해당 없음"
     out = [f"부동산_리포트 검토 스크립트", f"작성 일시: {now:%Y-%m-%d %H:%M} KST", "이전 텍스트를 모두 대신합니다", "", "이번에 바뀐 것 (최신순)"]
@@ -559,12 +617,23 @@ def make_script(now, titles, status, new, a, saved, source, notice, extra, size,
     out += [f"- {b}㎡대 전세가율: {v:.1f}%" for b, v in a["ratio"]]
     items = notice["items"] if notice else []
     out += [f"- 청약: {i['name']} | {where(i)} | {i['when']} ({dday(i)}) | {i['cond'] or '공고문 확인'}" for i in items if "미확인" not in i["src"]]
+    x, (notes, links) = extra or {}, page_notes(deck)
+    rows = lambda t: ["- " + " | ".join(t[0])] + ["- " + " | ".join(c[0] if isinstance(c, (tuple, list)) else c for c in r) for r in t[1]]
+    kind = lambda k: [l for y in x.get("analysis", []) if y.get("kind") == k for l in [f"- {y['title']} (PPTX {pages([y['title']])}쪽)", *rows(y["table"]), *("- 해석: " + p for p in y["paras"])]]
+    out += ["", "[3] 쪽별 핵심과 주의사항"]
+    for i, (t, b, n) in enumerate(notes, 1):
+        out += [f"- {i}쪽 {t}", f"  핵심: {b or '제목 장'}", f"  출처·주의: {n}"]
+    out += ["", "[4] 여유일수와 D-Day 카운터"] + (["- 공고 | 다음 일정 | D-Day | 그 전 평일 | 할 일"] + ["- " + " | ".join(v) for _, v, _ in countdown(items, now.date())] if items else ["[해당 없음 — 접수가 남은 공고 없음]"])
+    out += ["", "[5] 쌍둥이 비교표"] + (kind("twin") or ["[해당 없음 — 오늘 비교할 짝이 없음]"])
+    out += ["", "[6] 손익·리스크 지도"] + (kind("risk") or ["[해당 없음 — 비교할 매매 자료 없음]"])
+    out += ["", "[7] R:R 의사결정표"] + (rows(x["rr"]) + ["- R:R은 보상 ÷ 위험이며 1~10 판단값이다. 수익 예측이 아니다."] if x.get("rr") else ["[해당 없음 — 오늘 판단표를 만들지 않음]"])
     out += ["", "[8] 할 일 체크"] + [f"[ ] {d}: {t} (완료 기준: {k})" for d, t, k in (extra or {}).get("todo", [])]
     out += ["", "[9-1] 미확인"] + ([] if notice else ["- 청약 공고를 확인하지 못함"])
     out += [f"- {i['name']}: {i['src']}" for i in items if "미확인" in i["src"]] + [f"- {i['name']}: 규모나 접수 시작일 미확인" for i in items if not i["size"]]
     out += [f"- {t}" for t in (extra or {}).get("unknown", [])]
+    out += ["", "[9-2] 다시 확인한 것"] + ([f"- {t}" for t in x.get("rechecked", [])] or ["[해당 없음 — 전회와 대조한 기록 없음]"])
     out += ["", "[10] 파일 만드는 방법", "- report.py check --extra <분석.json>으로 PPTX와 이 문서를 함께 만든다.", "- 파일명 끝 8자리는 한국 시간 월일시분이다.",
-            f"- 이미지 없이 도형, 표, PPTX 차트만 쓴다. 이번 PPTX 크기: {size / 1e6:.2f}MB (권장 2MB 이하, 5MB 미만)", "- 디자인: 흰 바탕, 신규 #0B4F9C, 마감임박 #B91C1C",
+            f"- 이번 PPTX: {size / 1e6:.2f}MB (권장 2MB 이하, 5MB 미만), 클릭 링크 {links}개", "- PPTX 안의 이미지: " + (", ".join(f"{n} {k / 1024:.0f}KB" for n, k in media(deck)) or "없음 (도형, 표, PPTX 차트만 사용)"), "- 디자인: 흰 바탕, 신규 #0B4F9C, 마감임박 #B91C1C",
             "", "[11] 다음 수정 요청문", "- /compact 뒤에 아래 문장을 붙여 쓴다.", f'- "부동산_리포트 {now:%m%d%H%M}.pptx의 [쪽 번호]쪽에서 [바꿀 내용]을 [새 내용]으로 고쳐 주세요. 다른 쪽은 그대로 두고, 바뀐 쪽 번호를 변경 이력 맨 위에 적어 주세요."', ""]
     return "\n".join(out)
 
@@ -625,7 +694,7 @@ def main():
     if deck.stat().st_size > MAX_ATTACH:
         sys.exit(f"파워포인트가 {deck.stat().st_size:,}바이트로 첨부 한도(5MB)를 넘습니다.")
     hist = json.loads(HISTORY.read_text(encoding="utf-8")) if HISTORY.exists() else []
-    script.write_text(make_script(now, titles, status, new, a, saved, source, notice, extra, deck.stat().st_size, hist), encoding="utf-8")
+    script.write_text(make_script(now, titles, status, new, a, saved, source, notice, extra, deck.stat().st_size, hist, deck), encoding="utf-8")
     say(status=status, count=len(new), total=len(live), saved=saved.isoformat(), top=[t for t, _ in tops], **done, attachments=[str(deck), str(script)], slides=len(titles), size=deck.stat().st_size)
 
 

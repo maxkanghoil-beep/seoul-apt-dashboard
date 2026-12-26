@@ -592,7 +592,7 @@ class ReportMailTest(unittest.TestCase):
     def test_extra_analysis_in_mail_and_pptx(self):
         from pptx import Presentation
         report = load_report()
-        x = {"formulas": "2번 × 4번", "market": [["서울", "-0.1%"]], "market_src": "보도", "market_url": "https://e.com", "sources": [["청약홈", "https://e.com/a"]], "todo": [["12.28", "접수", "접수증 저장"]],
+        x = {"formulas": "2번 × 4번", "market": [["서울", "-0.1%"]], "market_src": "보도", "market_url": "https://e.com", "sources": [["청약홈", "https://e.com/a"]], "todo": [["12.28", "접수", "접수증 저장"]], "rr": [["선택", "보상", "위험", "R:R", "그만둘 조건", "판단"], [["청약", "8", "4", "2.0", "자격 없음", "한다"]]], "rechecked": ["거래 1건 대조"],
              "analysis": [{"title": f"분석{i}", "table": [["가", "나"], [["1", "2"]]], "paras": ["반대 시나리오" + "가" * 320]} for i in range(5)],
              "ideas": [["전세", f"아이디어{i}", "나" * 100, "다" * 100, "라" * 100] for i in range(10)]}
         with tempfile.TemporaryDirectory() as td:
@@ -610,8 +610,13 @@ class ReportMailTest(unittest.TestCase):
         self.assertIn("분석4", sl)
         self.assertEqual(sl[-3:], [report.IDEAS + " 9~10 / 10", "실전 카드: 날짜별 할 일", "Sources: 인용한 원문"])
         self.assertIn("https://e.com/a", links)
-        for t in ("이전 텍스트를 모두 대신합니다", "[1-1]", f"- {len(sl)}쪽: Sources", "[ ] 12.28: 접수 (완료 기준: 접수증 저장)", "[9-1]", "[11]"):
+        for t in ("이전 텍스트를 모두 대신합니다", "[1-1]", f"- {len(sl)}쪽: Sources", "[ ] 12.28: 접수 (완료 기준: 접수증 저장)", "[9-1]", "[9-2] 다시 확인한 것\n- 거래 1건 대조", "[11]", "[3] 쪽별", f"- {len(sl)}쪽 Sources", "[4]", "[5] 쌍둥이 비교표\n[해당 없음", "[6]", "- 청약 | 8 | 4 | 2.0", "없음 (도형"):
             self.assertIn(t, script)
+
+    def test_countdown_counts_weekdays_before_the_date(self):
+        r, d = load_report(), datetime(2026, 12, 26).date()
+        out = r.countdown([dict(name="나", start="2027-01-04", end="2027-01-07"), dict(name="가", start="2026-12-28", end="2026-12-28"), dict(name="다", start="", end="2026-12-30")], d)
+        self.assertEqual([v[:4] for _, v, _ in out], [["가", "12.28 접수 시작", "D-2", "0일"], ["다", "12.30 마감", "D-4", "2일"], ["나", "01.04 접수 시작", "D-9", "4일"]])
 
     def test_old_mark_and_dday(self):
         r, d = load_report(), datetime(2026, 12, 25).date()
