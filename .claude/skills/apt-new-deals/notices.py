@@ -7,8 +7,9 @@ notices.py mark                메일 발송이 끝난 뒤, 목록의 공고를 
 
 apply 파일은 공고 배열이다. 이름(name)이 같으면 고치고 없으면 더한다. 접수가 끝난 공고는 뺀다.
 경기도 공고는 gu를 "경기 평택시"처럼 적는다. 송파구 공고는 "송파구"로 적어야 맨 위에 나온다.
+오피스텔·민간임대는 kind를 "참고"로 적는다. 주택 건수에 넣지 않고 따로 보여준다.
 파일에 없는 기존 공고는 그대로 둔다. 새 공고가 없으면 [] 를 넣는다.
-마지막 줄에 JSON을 출력한다. new: 메일로 안내한 적 없는 공고, soon: 오늘·내일 마감하는 공고
+마지막 줄에 JSON을 출력한다. new: 메일로 안내한 적 없는 공고, soon: 오늘·내일 마감하는 공고 (둘 다 주택만), refs: 참고 공고
 """
 import json, re, sys
 from datetime import date, datetime, timedelta, timezone
@@ -16,8 +17,11 @@ from pathlib import Path
 
 PAGE = Path(__file__).resolve().parents[3] / "부동산.html"
 SLOT = re.compile(r'(<script id="notices" type="application/json">)(.*?)(</script>)', re.S)
-KEYS = ("name", "gu", "place", "type", "size", "posted", "start", "end", "when", "cond", "src", "url")
-NEED = ("name", "type", "posted", "end", "when", "src", "url")   # 나머지는 모르면 빈 값
+KEYS = ("name", "gu", "place", "type", "size", "posted", "start", "end", "when", "cond", "src", "url", "kind")
+NEED = ("name", "type", "end", "when", "src", "url")   # 나머지는 모르면 빈 값
+
+
+REF = "참고"   # 오피스텔·생활숙박·도시형·(공공지원)민간임대. 주택 청약 건수와 섞지 않는다
 
 
 def check(item):
@@ -26,7 +30,9 @@ def check(item):
     bad = [k for k in item if k not in KEYS] + [k for k in NEED if not item.get(k)]
     if bad:
         raise ValueError(f"{item.get('name', '이름 없음')}: 항목 확인 필요 {', '.join(bad)}")
-    out = {k: str(item.get(k) or "").strip() for k in KEYS}
+    out = {k: str(item.get(k) or "").strip() for k in KEYS if k != "kind" or item.get(k)}
+    if out.get("kind", REF) != REF:
+        raise ValueError(f"{out['name']}: kind는 {REF}만 쓸 수 있습니다.")
     for k in ("posted", "start", "end"):
         if out[k] and date.fromisoformat(out[k]).isoformat() != out[k]:
             raise ValueError(f"{out['name']}: {k}는 YYYY-MM-DD로 적습니다.")
@@ -46,9 +52,10 @@ def merge(data, items, today):
 
 def summary(data, today):
     soon = (date.fromisoformat(today) + timedelta(days=1)).isoformat()
-    live = [i for i in data["items"] if i["end"] >= today]
+    live = [i for i in data["items"] if i["end"] >= today and i.get("kind") != REF]
     return {"checked": data["checked"], "count": len(live), "new": [i["name"] for i in live if not i.get("mailed")],
-            "soon": [i["name"] for i in live if i["end"] <= soon]}
+            "soon": [i["name"] for i in live if i["end"] <= soon],
+            "refs": [i["name"] for i in data["items"] if i["end"] >= today and i.get("kind") == REF]}
 
 
 def save(html, data):

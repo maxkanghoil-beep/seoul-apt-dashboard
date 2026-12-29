@@ -19,8 +19,12 @@ class NoticesTest(unittest.TestCase):
         s = notices.summary(out, "2026-12-24")
         self.assertEqual((s["new"], s["soon"]), (["유지", "나"], ["가", "유지", "나"]))
 
+    def test_reference_items_not_counted_as_housing(self):
+        s = notices.summary({"checked": "2026-12-24", "items": [notices.check(A), notices.check({**A, "name": "오피", "kind": "참고"})]}, "2026-12-24")
+        self.assertEqual((s["count"], s["new"], s["soon"], s["refs"]), (1, ["가"], ["가"], ["오피"]))
+
     def test_bad_items_rejected(self):
-        for bad in ({"end": ""}, {"end": "12.25"}, {"start": "2026-12-26"}, {"url": "javascript:1"}, {"xx": "1"}):
+        for bad in ({"end": ""}, {"end": "12.25"}, {"start": "2026-12-26"}, {"url": "javascript:1"}, {"xx": "1"}, {"kind": "기타"}):
             with self.assertRaises(ValueError):
                 notices.check({**A, **bad})
 

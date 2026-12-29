@@ -160,12 +160,17 @@ def load_notices(page, today):
     try:
         data = json.loads(notices.SLOT.search(page.read_text(encoding="utf-8"))[2])
         s = notices.summary(data, today.isoformat())
-        items = [{**i, "tag": "마감임박" if i["end"] <= (today + timedelta(days=3)).isoformat() else "신규" if i["name"] in s["new"] else ""} for i in data["items"] if i["end"] >= today.isoformat()]
+        items = [{**i, "tag": "마감임박" if i["end"] <= (today + timedelta(days=3)).isoformat() else "신규" if not i.get("mailed") else ""} for i in data["items"] if i["end"] >= today.isoformat()]
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"청약 공고를 읽지 못함: {e}", file=sys.stderr)
         return None
     items.sort(key=lambda i: (i["gu"] != "송파구", ["마감임박", "신규", ""].index(i["tag"]), i["start"] or i["end"]))
-    return {**s, "items": items}
+    return {**s, "items": [i for i in items if i.get("kind") != notices.REF], "refs": [i for i in items if i.get("kind") == notices.REF]}
+
+
+REFS = "참고(민간임대·오피스텔)"
+total = lambda n: f"주택 {len(n['items'])}건 + 참고 {len(n['refs'])}건"
+badge = lambda i: ("[참고] " if i.get("kind") == notices.REF else "") + (f"[{i['tag']}] " if i["tag"] else "")
 
 
 def brief(status, new, cancelled, saved, notice, today):
@@ -195,7 +200,9 @@ def brief(status, new, cancelled, saved, notice, today):
     songpa = "송파구 우선: 청약 공고를 확인하지 못했습니다" if notice is None else \
         f"송파구 우선: 송파구 공고 {len(sp)}건" + (f" (신규 {sum(i['name'] in notice['new'] for i in sp)}, 마감임박 {sum(i['name'] in notice['soon'] for i in sp)}) {names(sp)}" if sp else "") + \
         (f" · 구 표시가 없는 공고 {unknown}건은 원문 확인" if unknown else "")
-    tomorrow = [(f"[{'접수 시작·마감' if i in starts and i in ends else '마감' if i in ends else '접수 시작'}] {i['name']} ({where(i)}) {i['when']}", RED if i in ends else NAVY)
+    refs = notice["refs"] if notice else []
+    ends, starts, items = ends + [i for i in refs if i["end"] == tom], starts + [i for i in refs if i["start"] == tom], items + refs
+    tomorrow = [(("[참고] " if i in refs else "") + f"[{'접수 시작·마감' if i in starts and i in ends else '마감' if i in ends else '접수 시작'}] {i['name']} ({where(i)}) {i['when']}", RED if i in ends else NAVY)
                 for i in items if i in ends or i in starts]
     if not tomorrow:
         tomorrow = [("청약 공고를 확인하지 못했습니다", RED) if notice is None else ("내일 접수를 시작하거나 마감하는 서울·경기 공고 없음", NAVY)]
@@ -243,9 +250,11 @@ def make_mail(new, cancelled, a, saved, first, source, tops=(), notice=None, hea
     p += [f'<p style="font-size:19px;margin:0 0 6px;color:#{c}"><b>{e(s)}</b></p>' for s, c in tops]
     p.append(f'<p style="font-size:22px;margin:16px 0"><a href="{SITE}" style="color:#{NAVY}"><b>▶ 대시보드 열기</b></a><br><a href="{SITE}" style="font-size:15px;color:#{NAVY}">{SITE}</a></p>')
     if notice:
-        p.append(h3(f"진행 중인 서울·경기 청약 {len(notice['items'])}건"))
-        p.append(table(["공고", "위치", "유형", "규모", "접수", "핵심 조건", "확인"], [[((f"[{i['tag']}] " if i["tag"] else "") + i["name"], c := RED if i["tag"] == "마감임박" else NAVY), where(i), i["type"], i["size"] or "미확인", (f"{i['when']} ({dday(i)})", c), i["cond"] or "공고문 확인", i["src"]] for i in notice["items"]])
-                 if notice["items"] else "<p>접수가 남은 공고가 없습니다.</p>")
+        p.append(h3(f"진행 중인 서울·경기 청약: {total(notice)}"))
+        lines = lambda l: table(["공고", "위치", "유형", "규모", "접수", "핵심 조건", "확인"], [[(badge(i) + i["name"], c := RED if i["tag"] == "마감임박" else NAVY), where(i), i["type"], i["size"] or "미확인", (f"{i['when']} ({dday(i)})", c), i["cond"] or "공고문 확인", i["src"]] for i in l])
+        p.append(lines(notice["items"]) if notice["items"] else "<p>접수가 남은 주택 공고가 없습니다.</p>")
+        if notice["refs"]:
+            p += [h3(f"{REFS} {len(notice['refs'])}건"), lines(notice["refs"]), "<p>아파트 청약과 조건이 다른 공고라 주택 건수에 넣지 않았습니다.</p>"]
         p.append(f"<p>{dot(notice['checked'])} 확인. 신청 전에 공고문을 꼭 확인하세요. 원문 링크는 대시보드에 있습니다.</p>")
     if extra:
         if extra.get("market"):
@@ -416,7 +425,7 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
     s = chapter("01", "SUMMARY · 서울·경기 청약", "중위가와 전세가율은 최근 1년 기준, 배지는 가장 최근 계약일")
     rt = sum(x[1] for x in a["ratio"]) / len(a["ratio"]) if a["ratio"] else None
     cards(s, 1.8, [("신규 거래", f"{len(new)}건", NAVY, "송파성원상떼빌"),
-                   ("신규 청약", f"{len(notice['new'])}건" if notice else "미확인", NAVY if notice else RED, f"진행 중 {len(notice['items'])}건" if notice else "청약홈 확인 필요"),
+                   ("신규 청약", f"{len(notice['new'])}건" if notice else "미확인", NAVY if notice else RED, total(notice) if notice else "청약홈 확인 필요"),
                    ("매매 중위가", won(a["sale"]) if a["sale"] else "–", INK, mark("매매")), ("전세 중위가", won(a["jeonse"]) if a["jeonse"] else "–", INK, mark("전세")),
                    ("전세가율", f"{rt:.1f}%" if rt else "–", INK, "면적별 평균")])
     for i, (t, c) in enumerate(tops):
@@ -428,19 +437,24 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
     if notice:
         items = notice["items"]
         for k in range(0, max(len(items), 1), 7):
-            s = slide(f"진행 중인 서울·경기 청약 {len(items)}건" + (f" ({k // 7 + 1}/{-(-len(items) // 7)})" if len(items) > 7 else ""), f"{dot(notice['checked'])} 확인 · 신청 전에 공고문 확인 필요")
+            s = slide(f"진행 중인 서울·경기 청약: 주택 {len(items)}건" + (f" ({k // 7 + 1}/{-(-len(items) // 7)})" if len(items) > 7 else ""), f"{dot(notice['checked'])} 확인 · 신청 전에 공고문 확인 필요")
             y = 1.3
             for t, c in tops if k == 0 else ():
                 text(s, .6, y, 12.1, .3, t, 15, True, c)
                 y += .3
+            grid = lambda y, l: table(s, y, [2.7, 1.9, 1.6, 1.6, 2.1, 2.2], ["공고", "위치", "유형", "규모", "접수", "핵심 조건"],
+                      [[(badge(i) + i["name"], c := RED if i["tag"] == "마감임박" else NAVY, i["url"]), where(i), i["type"], i["size"] or "미확인", (f"{i['when']} ({dday(i)})", c),
+                        (i["cond"] or "공고문 확인") + (" · 원문 미확인" if "미확인" in i["src"] else "")] for i in l], 11, .55)
             if items:
-                table(s, y + .1, [2.7, 1.9, 1.6, 1.6, 2.1, 2.2], ["공고", "위치", "유형", "규모", "접수", "핵심 조건"],
-                      [[((f"[{i['tag']}] " if i["tag"] else "") + i["name"], c := RED if i["tag"] == "마감임박" else NAVY, i["url"]), where(i), i["type"], i["size"] or "미확인", (f"{i['when']} ({dday(i)})", c),
-                        (i["cond"] or "공고문 확인") + (" · 원문 미확인" if "미확인" in i["src"] else "")] for i in items[k:k + 7]], 11, .55)
+                grid(y + .1, items[k:k + 7])
+        for k in range(0, len(notice["refs"]), 7):
+            s = slide(f"{REFS} {len(notice['refs'])}건" + (f" ({k // 7 + 1}/{-(-len(notice['refs']) // 7)})" if len(notice["refs"]) > 7 else ""), f"{dot(notice['checked'])} 확인 · 아파트 청약과 조건이 달라 주택 건수에 넣지 않음")
+            grid(1.4, notice["refs"][k:k + 7])
+        items = items + notice["refs"]
         if items:
             s = slide("D-Day 카운터: 가까운 일정부터", f"{dot(notice['checked'])} 확인 · 평일 수는 내일부터 전날까지, 양력 공휴일 제외")
             table(s, 1.4, [4.2, 1.9, 1.1, 1.3, 3.6], ["공고", "다음 일정", "D-Day", "그 전 평일", "할 일"],
-                  [[((f"[{i['tag']}] " if i["tag"] else "") + v[0], RED if i["tag"] == "마감임박" else NAVY, i["url"]), v[1], (v[2], RED if i["tag"] == "마감임박" else NAVY), *v[3:]] for _, v, i in countdown(items, datetime.now(KST).date())[:11]], 12, .45)
+                  [[(badge(i) + v[0], RED if i["tag"] == "마감임박" else NAVY, i["url"]), v[1], (v[2], RED if i["tag"] == "마감임박" else NAVY), *v[3:]] for _, v, i in countdown(items, datetime.now(KST).date())[:11]], 12, .45)
     # 단지 요약
     s = chapter("02", "DEEP DIVE · 송파성원상떼빌", "실거래 요약부터 혼합 분석까지")
     cards(s, 1.8, [(f"{c['band']}㎡대 {c['type']}", won(c["last"]["price"]), INK, (dot(c["last"]["date"]) + old_mark(c["last"]["date"]))) for c in sorted(a["change"], key=lambda c: c["days"])[:4]])
@@ -616,7 +630,10 @@ def make_script(now, titles, status, new, a, saved, source, notice, extra, size,
     out += [f"- {n} 중위가 (최근 1년): {won(v)}" for n, v in (("매매", a["sale"]), ("전세", a["jeonse"])) if v]
     out += [f"- {b}㎡대 전세가율: {v:.1f}%" for b, v in a["ratio"]]
     items = notice["items"] if notice else []
-    out += [f"- 청약: {i['name']} | {where(i)} | {i['when']} ({dday(i)}) | {i['cond'] or '공고문 확인'}" for i in items if "미확인" not in i["src"]]
+    refs = notice["refs"] if notice else []
+    out += [f"- 청약 건수: {total(notice)} (참고는 합계에 넣지 않음)"] if notice else []
+    out += [f"- {'참고' if i in refs else '청약'}: {i['name']} | {where(i)} | {i['when']} ({dday(i)}) | {i['cond'] or '공고문 확인'}" for i in items + refs if "미확인" not in i["src"]]
+    items = items + refs
     x, (notes, links) = extra or {}, page_notes(deck)
     rows = lambda t: ["- " + " | ".join(t[0])] + ["- " + " | ".join(c[0] if isinstance(c, (tuple, list)) else c for c in r) for r in t[1]]
     kind = lambda k: [l for y in x.get("analysis", []) if y.get("kind") == k for l in [f"- {y['title']} (PPTX {pages([y['title']])}쪽)", *rows(y["table"]), *("- 해석: " + p for p in y["paras"])]]

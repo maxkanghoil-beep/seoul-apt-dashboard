@@ -555,9 +555,9 @@ class ReportMailTest(unittest.TestCase):
             res, mail = self.run_check(td, items=[self.notice(mailed="2026-12-02")])
             sl = self.slides(res)
         self.assertTrue(mail.startswith("<div"))
-        order = [mail.index(t) for t in ("3초 결론", "① 오늘 결론", "② 직전 대비:</b> 변동 없음", "③ 내일 할 일", "(1)", "(2)", "(3)", "송파구 우선: 송파구 공고 1건", "내일 공고 예고 (D-1", "margin:0 0 6px;color:#0B4F9C\"><b>송파성원", "대시보드 열기", "진행 중인 서울·경기 청약 1건")]
+        order = [mail.index(t) for t in ("3초 결론", "① 오늘 결론", "② 직전 대비:</b> 변동 없음", "③ 내일 할 일", "(1)", "(2)", "(3)", "송파구 우선: 송파구 공고 1건", "내일 공고 예고 (D-1", "margin:0 0 6px;color:#0B4F9C\"><b>송파성원", "대시보드 열기", "진행 중인 서울·경기 청약: 주택 1건 + 참고 0건")]
         self.assertEqual(order, sorted(order))
-        self.assertEqual([t for t, _, _ in sl[:3]], ["3초 결론", "01 SUMMARY · 서울·경기 청약", "진행 중인 서울·경기 청약 1건"])
+        self.assertEqual([t for t, _, _ in sl[:3]], ["3초 결론", "01 SUMMARY · 서울·경기 청약", "진행 중인 서울·경기 청약: 주택 1건"])
         self.assertEqual(sl[-1][0], "최근 계약된 거래")
         self.assertIn("송파구 우선: 송파구 공고 1건", sl[0][1])
         summary = next(x for x in sl if x[0] == "송파성원상떼빌 요약")
@@ -573,6 +573,17 @@ class ReportMailTest(unittest.TestCase):
         runs = [r for sh in slide.shapes if sh.has_text_frame for p in sh.text_frame.paragraphs for r in p.runs]
         self.assertEqual(slide.shapes.title.text_frame.text, "3초 결론")
         self.assertIn((f"대시보드: {report.SITE}", report.SITE), [(r.text, r.hyperlink.address) for r in runs])
+
+    def test_reference_notices_counted_apart(self):
+        end = (datetime.now(KST).date() + timedelta(days=1)).isoformat()
+        with tempfile.TemporaryDirectory() as td:
+            res, mail = self.run_check(td, items=[self.notice(mailed="2026-12-02"), self.notice(name="나라 오피스텔", gu="영등포구", type="오피스텔", end=end, kind="참고")])
+            sl, script = self.slides(res), Path(res["attachments"][1]).read_text(encoding="utf-8")
+        for t in ("진행 중인 서울·경기 청약: 주택 1건 + 참고 1건", "참고(민간임대·오피스텔) 1건", "신규 서울·경기 청약 공고 변동 없음", "내일 마감하는 공고 없음", "[참고] [마감임박] 나라 오피스텔", "[참고] [마감] 나라 오피스텔"):
+            self.assertIn(t, mail)
+        self.assertIn("참고(민간임대·오피스텔) 1건", [t for t, _, _ in sl])
+        for t in ("- 청약 건수: 주택 1건 + 참고 1건", "- 참고: 나라 오피스텔", "- 청약: 가나 아파트"):
+            self.assertIn(t, script)
 
     def test_tomorrow_box_and_gyeonggi(self):
         now = datetime.now(KST).date()
