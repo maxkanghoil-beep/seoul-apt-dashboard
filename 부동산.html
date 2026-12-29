@@ -212,8 +212,8 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);font-si
 (()=>{const box=document.getElementById('sub');let all=false;
 const N=JSON.parse(document.getElementById('notices').textContent),kst=n=>new Date(Date.now()+(9+24*n)*36e5).toISOString().slice(0,10);
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e};
-function draw(){const today=kst(0),soon=kst(1),fresh=kst(-7),L=N.items.filter(i=>i.end>=today).map(i=>({...i,u:i.end<=soon,n:i.posted>=fresh,r:i.kind==='참고'})),R=L.filter(i=>i.r).length
-.sort((a,b)=>a.r-b.r||(b.gu==='송파구')-(a.gu==='송파구')||b.u-a.u||(a.start||a.end).localeCompare(b.start||b.end));
+function draw(){const today=kst(0),soon=kst(1),fresh=kst(-7),L=N.items.filter(i=>i.end>=today).map(i=>({...i,u:i.end<=soon,n:i.posted>=fresh,r:i.kind==='참고'}))
+.sort((a,b)=>a.r-b.r||(b.gu==='송파구')-(a.gu==='송파구')||b.u-a.u||(a.start||a.end).localeCompare(b.start||b.end)),R=L.filter(i=>i.r).length;
 box.replaceChildren();const h=el('div','sh');h.append(el('h2','','서울·경기 청약 공고 주택 '+(L.length-R)+'건'+(R?' + 참고 '+R+'건':'')),el('p','',N.checked.replaceAll('-','.')+' 확인'));box.append(h);
 box.append(el('p','',L.length?(L.some(i=>i.gu==='송파구')?'':'확인한 공고 중 송파구로 표시된 것은 없습니다. ')+'신청 전에 공고문을 꼭 확인하세요.'+(R?' 참고는 민간임대·오피스텔이며 주택 건수에 넣지 않습니다.':''):'접수가 남은 공고가 없습니다. 확인일 이후 새 공고는 청약홈에서 확인하세요.'));
 const ul=el('ul');for(const i of all?L:L.slice(0,3)){const li=el('li',i.u?'soon':''),a=el('div'),b=el('div'),m=el('div','nm');
