@@ -18,7 +18,7 @@
 - 인증키가 없으면 --no-key-ok 일 때 저장된 확인분을 그대로 담는다.
 하나라도 받지 못하면 결과 파일을 바꾸지 않고 오류로 끝난다.
 """
-import argparse, gzip, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, gzip, http.client, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -187,28 +187,30 @@ def to_seoul_rent_row(item, gu_name=""):
 
 
 def seoul_page(service, key, gu, year, start, end, extra=""):
-    """서울 OpenAPI 한 페이지 → (row 목록, 전체 건수). 데이터 없음(INFO-200)은 빈 목록으로 본다."""
+    """서울 OpenAPI 한 페이지 → (row 목록, 전체 건수). 데이터 없음(INFO-200)은 빈 목록으로 본다.
+    연결이 끊기거나 응답이 깨지면 1초, 2초, 4초 쉬고 모두 네 번까지 받는다."""
     url = f"{SEOUL_API}/{key}/json/{service}/{start}/{end}/{year}/{gu}/{extra}"
-    raw = b""
     for attempt in range(4):
+        doc = m = None
         try:
             with urllib.request.urlopen(url, timeout=30) as r:
-                raw = r.read()
+                text = r.read().decode("utf-8", "replace")
+            doc = json.loads(text)
             break
-        except (urllib.error.URLError, OSError) as e:
+        except json.JSONDecodeError:
+            # 인증 오류 등은 json 을 요청해도 XML 로 올 수 있다. 둘 다 아니면 깨진 응답이므로 다시 받는다
+            m = re.search(r"<CODE>\s*([^<]*)\s*</CODE>.*?<MESSAGE>\s*([^<]*)\s*</MESSAGE>", text, re.S)
+            if m:
+                break
+            if attempt == 3:
+                raise RuntimeError(f"서울 {service} {year} {gu}: 응답을 해석하지 못했습니다.") from None
+        except (OSError, http.client.HTTPException) as e:
             code = getattr(e, "code", None)
             if attempt == 3 or code in (400, 401, 403, 404):
                 # 주소에 인증키가 있으므로 오류에는 종류만 남긴다
                 raise RuntimeError(f"서울 {service} {year} {gu}: {type(e).__name__} {code or ''}") from None
-            time.sleep(2 ** attempt)
-    text = raw.decode("utf-8", "replace")
-    try:
-        doc = json.loads(text)
-    except json.JSONDecodeError:
-        # 인증 오류 등은 json 을 요청해도 XML 로 올 수 있다
-        m = re.search(r"<CODE>\s*([^<]*)\s*</CODE>.*?<MESSAGE>\s*([^<]*)\s*</MESSAGE>", text, re.S)
-        if not m:
-            raise RuntimeError(f"서울 {service} {year} {gu}: 응답을 해석하지 못했습니다.") from None
+        time.sleep(2 ** attempt)
+    if m:
         code, msg = m[1].strip(), m[2].strip()
         if code == "INFO-200":
             return [], 0

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """update.py 목 응답 단위 테스트. 실행: python3 -m unittest discover -s tests"""
+import http.client
 import contextlib, gzip, importlib.util, io, json, os, re, sys, tempfile, unittest
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timezone, timedelta
@@ -135,6 +136,20 @@ class SeoulPageTest(unittest.TestCase):
         xml = b"<?xml version='1.0' encoding='UTF-8'?><RESULT><CODE>INFO-200</CODE><MESSAGE>no data</MESSAGE></RESULT>"
         with mock.patch("urllib.request.urlopen", return_value=FakeResp(xml)):
             self.assertEqual(update.seoul_page(update.SEOUL_SALE, "KEY", "11710", 2006, 1, 1000), ([], 0))
+
+    def test_broken_response_is_retried(self):
+        good = json.dumps(envelope(update.SEOUL_SALE, [SALE_NEW], 1)).encode()
+        with mock.patch("urllib.request.urlopen", side_effect=[FakeResp(good[:50]), http.client.IncompleteRead(b""), FakeResp(good)]) as m, mock.patch("time.sleep") as z:
+            rows, total = update.seoul_page(update.SEOUL_SALE, "KEY", "11710", 2026, 1, 1000)
+        self.assertEqual((len(rows), total, m.call_count), (1, 1, 3))
+        self.assertEqual([c[0][0] for c in z.call_args_list], [1, 2])
+
+    def test_broken_response_fails_after_four_tries(self):
+        with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: FakeResp(b"{broken")) as m, mock.patch("time.sleep"):
+            with self.assertRaises(RuntimeError) as ctx:
+                update.seoul_page(update.SEOUL_SALE, "SECRETKEY", "11710", 2026, 1, 1000)
+        self.assertEqual(m.call_count, 4)
+        self.assertNotIn("SECRETKEY", str(ctx.exception))
 
     def test_info_100_raises_without_key(self):
         for payload in (json.dumps({"RESULT": {"CODE": "INFO-100", "MESSAGE": "인증키가 유효하지 않습니다."}}).encode(),
