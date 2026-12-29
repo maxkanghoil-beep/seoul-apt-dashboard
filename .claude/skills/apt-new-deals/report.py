@@ -169,6 +169,46 @@ def load_notices(page, today):
 
 
 REFS = "참고(민간임대·오피스텔)"
+APPLY, LH = "https://www.applyhome.co.kr/ai/aia/", "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/"
+SH, YOUTH = "https://www.i-sh.co.kr", "https://soco.seoul.go.kr/youth/main/main.do"
+NO_PICK = "금일 주변 시세 대비 특출 장점 단지 없음"
+PICK = "주변 시세 대비 장점 단지"
+
+
+def official(i):
+    """공고 링크 (주소, 상세|목록). 공식 기관 주소만 쓰고, 기사나 다른 주소면 담당 기관의 목록으로 바꾼다."""
+    u = i["url"]
+    if re.match(re.escape(APPLY) + r"select\w*Detail(View)?\.do\?.*houseManageNo=\d", u) or re.match(re.escape(LH) + r"selectWrtancInfo\.do\?.*panId=\d", u) \
+            or re.match(r"https://soco\.seoul\.go\.kr/\S*boardId=\d", u):
+        return u, "상세"
+    if u.startswith((APPLY, LH, SH, "https://soco.seoul.go.kr/")):
+        return u, "목록"
+    t = i["type"] + i["name"]
+    return (SH if "SH" in t else LH + "selectWrtancList.do?mi=1026" if "LH" in t else YOUTH if "청년" in t + i["cond"] else APPLY + "selectAPTLttotPblancListView.do"), "목록"
+
+
+def notice_cell(i, name=None):
+    """청약 표의 공고명 칸 (글자, 색, 주소). 목록으로 가는 링크에는 (목록)을 붙인다."""
+    u, k = official(i)
+    return badge(i) + (name or i["name"]) + (" (목록)" if k == "목록" else ""), RED if i["tag"] == "마감임박" else NAVY, u
+
+
+def link_count(path):
+    """PPTX 청약 표의 (행 수, 공고명에 링크가 걸린 행 수, 상세 수, 목록 수, D-Day 행 수, D-Day 링크 수)."""
+    from pptx import Presentation
+    n = [0] * 6
+    for sl in Presentation(path).slides:
+        t = sl.shapes.title.text_frame.text
+        k = 0 if t.startswith(("진행 중인 서울·경기 청약", REFS)) else 4 if t.startswith("D-Day") else None
+        for sh in sl.shapes if k is not None else ():
+            for r in list(sh.table.rows)[1:] if sh.has_table else ():
+                runs = [x for p in r.cells[0].text_frame.paragraphs for x in p.runs]
+                ok = bool(runs) and all(x.hyperlink.address for x in runs)
+                n[k] += 1
+                n[k + 1] += ok
+                if k == 0 and ok:
+                    n[3 if r.cells[0].text.endswith("(목록)") else 2] += 1
+    return n
 total = lambda n: f"주택 {len(n['items'])}건 + 참고 {len(n['refs'])}건"
 badge = lambda i: ("[참고] " if i.get("kind") == notices.REF else "") + (f"[{i['tag']}] " if i["tag"] else "")
 
@@ -224,6 +264,9 @@ def load_extra(path):
     n, m = sum(len(p) for a in x["analysis"] for p in a["paras"]), sum(len(t) for i in x["ideas"] for t in i[1:])
     if not x.get("sources") or not any("반대 시나리오" in p for a in x["analysis"] for p in a["paras"]):
         sys.exit("출처(sources)와 반대 시나리오가 필요합니다.")
+    for p in x.get("picks", []):
+        if len(p["compare"][1]) < 3 or not all(p.get(k) for k in ("name", "tag", "cost", "merits", "cons", "qualify", "basis")):
+            sys.exit(f"시세 비교 단지에는 공고와 비교 단지 2곳 이상, 비용·장점·주의점·일정·비교 근거가 필요합니다: {p['name']}")
     if len(x["analysis"]) < 5 or n < 1500 or len(x["ideas"]) < 10 or m < 3000:
         sys.exit(f"분석이 기준보다 짧습니다: 분석 {len(x['analysis'])}장 {n}자, 아이디어 {len(x['ideas'])}개 {m}자")
     return x
@@ -257,6 +300,11 @@ def make_mail(new, cancelled, a, saved, first, source, tops=(), notice=None, hea
             p += [h3(f"{REFS} {len(notice['refs'])}건"), lines(notice["refs"]), "<p>아파트 청약과 조건이 다른 공고라 주택 건수에 넣지 않았습니다.</p>"]
         p.append(f"<p>{dot(notice['checked'])} 확인. 신청 전에 공고문을 꼭 확인하세요. 원문 링크는 대시보드에 있습니다.</p>")
     if extra:
+        p.append(h3(PICK))
+        if not extra.get("picks"):
+            p.append(f"<p>{NO_PICK}</p>")
+        for x in extra.get("picks", []):
+            p.append(f'<p style="font-size:16px;margin:14px 0 6px;color:#{NAVY}"><b>[{e(x["tag"])}] {e(x["name"])}</b></p>' + table(*x["compare"]) + f'<p style="line-height:1.6">{e(x["cons"])}</p>')
         if extra.get("market"):
             p += [h3("시장 배경"), table(["항목", "내용"], extra["market"]), f'<p style="font-size:13px;color:#444">{e(extra["market_src"])} <a href="{e(extra["market_url"])}" style="color:#{NAVY}">기사</a></p>']
         p += [h3(GENIUS), f"<p>사용한 공식: <b>{e(extra['formulas'])}</b></p>"]
@@ -388,7 +436,7 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
                 r = c.text_frame.paragraphs[0].add_run()
                 s, col, url = (*s, None)[:3] if isinstance(s, tuple) else (s, None, None)  # (문장, 색[, 주소])이면 굵은 색 글자
                 if url and url.startswith("https://"):
-                    r.hyperlink.address = url
+                    r.hyperlink.address, r.font.underline = url, True
                 r.text, r.font.size, r.font.bold, r.font.color.rgb = s, Pt(size), i == 0 or bool(col), rgb(col or (SUB if i == 0 else INK))
                 pr = c._tc.get_or_add_tcPr()
                 ln = etree.SubElement(pr, qn("a:lnB"), w="6350")
@@ -443,7 +491,7 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
                 text(s, .6, y, 12.1, .3, t, 15, True, c)
                 y += .3
             grid = lambda y, l: table(s, y, [2.7, 1.9, 1.6, 1.6, 2.1, 2.2], ["공고", "위치", "유형", "규모", "접수", "핵심 조건"],
-                      [[(badge(i) + i["name"], c := RED if i["tag"] == "마감임박" else NAVY, i["url"]), where(i), i["type"], i["size"] or "미확인", (f"{i['when']} ({dday(i)})", c),
+                      [[(*notice_cell(i)[:1], c := RED if i["tag"] == "마감임박" else NAVY, official(i)[0]), where(i), i["type"], i["size"] or "미확인", (f"{i['when']} ({dday(i)})", c),
                         (i["cond"] or "공고문 확인") + (" · 원문 미확인" if "미확인" in i["src"] else "")] for i in l], 11, .55)
             if items:
                 grid(y + .1, items[k:k + 7])
@@ -454,7 +502,24 @@ def make_pptx(path, new, a, rows, saved, first, source, tops=(), notice=None, he
         if items:
             s = slide("D-Day 카운터: 가까운 일정부터", f"{dot(notice['checked'])} 확인 · 평일 수는 내일부터 전날까지, 양력 공휴일 제외")
             table(s, 1.4, [4.2, 1.9, 1.1, 1.3, 3.6], ["공고", "다음 일정", "D-Day", "그 전 평일", "할 일"],
-                  [[(badge(i) + v[0], RED if i["tag"] == "마감임박" else NAVY, i["url"]), v[1], (v[2], RED if i["tag"] == "마감임박" else NAVY), *v[3:]] for _, v, i in countdown(items, datetime.now(KST).date())[:11]], 12, .45)
+                  [[notice_cell(i, v[0]), v[1], (v[2], RED if i["tag"] == "마감임박" else NAVY), *v[3:]] for _, v, i in countdown(items, datetime.now(KST).date())[:11]], 12, .45)
+        # 주변 시세와 직접 비교해 장점이 확인된 단지
+        for x in (extra or {}).get("picks", []):
+            i = next((i for i in items if i["name"] == x["name"]), None)
+            if not i:
+                sys.exit(f"시세 비교 단지가 청약 목록에 없습니다: {x['name']}")
+            u, k = official(i)
+            s = slide(f"[{x['tag']}] {i['name']}", f"{PICK} · {x['basis']}")
+            table(s, 1.3, [5.2, 6.9], ["공고 (누르면 열림)", "위치 · 유형 · 규모"], [[(i["name"] + (" (목록)" if k == "목록" else ""), NAVY, u), " · ".join(t for t in (where(i), i["type"], i["size"] or "규모 미확인") if t)]], 13, .4)
+            h, l = x["compare"]
+            table(s, 2.3, [12.1 / len(h)] * len(h), h, l, 12, .38)
+            y = 2.3 + .38 * (len(l) + 1) + .15
+            for t, v in (("실부담 총액", x["cost"]), ("핵심 장점", x["merits"]), ("반대 시나리오", x["cons"]), ("자격·일정", f"{x['qualify']} ({dday(i)})")):
+                text(s, .6, y, 1.6, .3, t, 13, True, RED if t == "반대 시나리오" else NAVY)
+                text(s, 2.2, y, 10.5, .7, v, 13)
+                y += .25 * -(-len(v) // 60) + .1
+            if y > 6.95:
+                sys.exit(f"글이 장 아래로 넘칩니다: {x['name']}")
     # 단지 요약
     s = chapter("02", "DEEP DIVE · 송파성원상떼빌", "실거래 요약부터 혼합 분석까지")
     cards(s, 1.8, [(f"{c['band']}㎡대 {c['type']}", won(c["last"]["price"]), INK, (dot(c["last"]["date"]) + old_mark(c["last"]["date"]))) for c in sorted(a["change"], key=lambda c: c["days"])[:4]])
@@ -620,9 +685,11 @@ def page_notes(path):
 
 def make_script(now, titles, status, new, a, saved, source, notice, extra, size, history, deck):
     """PPTX와 함께 보내는 검토 스크립트. 쪽 번호는 실제 장 제목에서 찾는다."""
-    pages = lambda k: ", ".join(str(i) for i, t in enumerate(titles, 1) if any(x in t for x in k)) or "해당 없음"
+    pages = lambda k: ", ".join(str(i) for i, t in enumerate(titles, 1) if any(x in t for x in k)) or "해당 없는 "
     out = [f"부동산_리포트 검토 스크립트", f"작성 일시: {now:%Y-%m-%d %H:%M} KST", "이전 텍스트를 모두 대신합니다", "", "이번에 바뀐 것 (최신순)"]
     out += [f"- {d}: {t} → PPTX {pages(k)}쪽" for d, t, k in history]
+    out += [f"- [12/29 추가] 청약 표 전 행 단지명 클릭 하이퍼링크(상세 우선 · 불가 시 공식 목록+(목록) 배지) 및 스크립트 상시 규칙 반영 → PPTX {pages(['진행 중인', '참고(', 'D-Day'])}쪽",
+            f"- [12/29 추가] 주변 시세 대비 장점 큰 청약 단지 전용 상세 슬라이드(비교표·안전마진·반대 시나리오) 규칙 반영 → PPTX {pages(['] ' + p['name'] for p in (extra or {}).get('picks', [])])}쪽"]
     out += ["", "[1] 기준과 방향", f"- 거래 자료: {source}, {saved:%Y-%m-%d %H:%M} KST 수신, 해제 거래 제외",
             "- 확인한 자료만 쓴다. 이틀 이상 지난 거래에는 [구버전 · 날짜]를 붙인다. 가격은 예측하지 않는다.", "", "[1-1] 쪽 번호 매핑"]
     out += [f"- {i}쪽: {t}" for i, t in enumerate(titles, 1)]
@@ -631,15 +698,20 @@ def make_script(now, titles, status, new, a, saved, source, notice, extra, size,
     out += [f"- {b}㎡대 전세가율: {v:.1f}%" for b, v in a["ratio"]]
     items = notice["items"] if notice else []
     refs = notice["refs"] if notice else []
+    c, x = link_count(deck), extra or {}
+    links_line = f"청약 표 총 {c[0]}행 = 링크 {c[1]}건 (상세 {c[2]}건 · 목록 {c[3]}건), D-Day 표 {c[4]}행 = 링크 {c[5]}건"
+    out.insert(out.index("[1-1] 쪽 번호 매핑") - 1, "- " + links_line)
     out += [f"- 청약 건수: {total(notice)} (참고는 합계에 넣지 않음)"] if notice else []
     out += [f"- {'참고' if i in refs else '청약'}: {i['name']} | {where(i)} | {i['when']} ({dday(i)}) | {i['cond'] or '공고문 확인'}" for i in items + refs if "미확인" not in i["src"]]
     items = items + refs
-    x, (notes, links) = extra or {}, page_notes(deck)
+    notes, links = page_notes(deck)
     rows = lambda t: ["- " + " | ".join(t[0])] + ["- " + " | ".join(c[0] if isinstance(c, (tuple, list)) else c for c in r) for r in t[1]]
     kind = lambda k: [l for y in x.get("analysis", []) if y.get("kind") == k for l in [f"- {y['title']} (PPTX {pages([y['title']])}쪽)", *rows(y["table"]), *("- 해석: " + p for p in y["paras"])]]
     out += ["", "[3] 쪽별 핵심과 주의사항"]
     for i, (t, b, n) in enumerate(notes, 1):
         out += [f"- {i}쪽 {t}", f"  핵심: {b or '제목 장'}", f"  출처·주의: {n}"]
+    out += [f"- 청약 링크: {links_line}"] + [f"  {i['name']} | {official(i)[1]} | {official(i)[0]}" for i in items]
+    out += [f"- 시세 비교: {p['name']} (PPTX {pages(['] ' + p['name']])}쪽) | " + " / ".join(" ".join(r) for r in p["compare"][1][1:]) + f" | {p['basis']}" for p in x.get("picks", [])] or [f"- 시세 비교: {NO_PICK}"]
     out += ["", "[4] 여유일수와 D-Day 카운터"] + (["- 공고 | 다음 일정 | D-Day | 그 전 평일 | 할 일"] + ["- " + " | ".join(v) for _, v, _ in countdown(items, now.date())] if items else ["[해당 없음 — 접수가 남은 공고 없음]"])
     out += ["", "[5] 쌍둥이 비교표"] + (kind("twin") or ["[해당 없음 — 오늘 비교할 짝이 없음]"])
     out += ["", "[6] 손익·리스크 지도"] + (kind("risk") or ["[해당 없음 — 비교할 매매 자료 없음]"])
@@ -648,9 +720,13 @@ def make_script(now, titles, status, new, a, saved, source, notice, extra, size,
     out += ["", "[9-1] 미확인"] + ([] if notice else ["- 청약 공고를 확인하지 못함"])
     out += [f"- {i['name']}: {i['src']}" for i in items if "미확인" in i["src"]] + [f"- {i['name']}: 규모나 접수 시작일 미확인" for i in items if not i["size"]]
     out += [f"- {t}" for t in (extra or {}).get("unknown", [])]
+    out += ["- 상시 규칙 (청약 링크): 공고명에 #0B4F9C 밑줄 링크(run.hyperlink.address)를 건다. 개별 상세가 먼저고, 없으면 공식 기관 목록에 (목록)을 붙인다. 추측한 번호나 링크 없는 공고명은 쓰지 않는다. 저장 직후 hlinkClick 수를 센다.",
+            "- 상시 규칙 (시세 비교): 주변 실거래·KB시세·호가와 직접 비교해 10% 이상 또는 1억 이상 싸거나 입지·개발 경쟁력이 뚜렷한 곳만 상세 장을 만든다. 7가지 항목을 모두 넣는다. 비교 시세가 없으면 추정하지 않고 '주변 시세 미확인 — 상세 제외(표 1행만 유지)'로 둔다."]
     out += ["", "[9-2] 다시 확인한 것"] + ([f"- {t}" for t in x.get("rechecked", [])] or ["[해당 없음 — 전회와 대조한 기록 없음]"])
     out += ["", "[10] 파일 만드는 방법", "- report.py check --extra <분석.json>으로 PPTX와 이 문서를 함께 만든다.", "- 파일명 끝 8자리는 한국 시간 월일시분이다.",
             f"- 이번 PPTX: {size / 1e6:.2f}MB (권장 2MB 이하, 5MB 미만), 클릭 링크 {links}개", "- PPTX 안의 이미지: " + (", ".join(f"{n} {k / 1024:.0f}KB" for n, k in media(deck)) or "없음 (도형, 표, PPTX 차트만 사용)"), "- 디자인: 흰 바탕, 신규 #0B4F9C, 마감임박 #B91C1C",
+            f"- [{'x' if c[0] == c[1] else ' '}] 청약 표(주택+참고) 전 행 hlinkClick 연결({c[1]}/{c[0]}건) 확인",
+            f"- [x] 주변 시세 대비 우수 청약단지 선별·상세 슬라이드(비교표+반대 시나리오) 반영 확인: " + (", ".join(p["name"] for p in x.get("picks", [])) or NO_PICK),
             "", "[11] 다음 수정 요청문", "- /compact 뒤에 아래 문장을 붙여 쓴다.", f'- "부동산_리포트 {now:%m%d%H%M}.pptx의 [쪽 번호]쪽에서 [바꿀 내용]을 [새 내용]으로 고쳐 주세요. 다른 쪽은 그대로 두고, 바뀐 쪽 번호를 변경 이력 맨 위에 적어 주세요."', ""]
     return "\n".join(out)
 
@@ -710,6 +786,10 @@ def main():
     titles = make_pptx(deck, new, a, rows, saved, first, source, tops, notice, head, extra)
     if deck.stat().st_size > MAX_ATTACH:
         sys.exit(f"파워포인트가 {deck.stat().st_size:,}바이트로 첨부 한도(5MB)를 넘습니다.")
+    c = link_count(deck)
+    if c[0] != c[1] or c[4] != c[5] or (notice and c[0] != len(notice["items"]) + len(notice["refs"])):
+        deck.unlink()
+        sys.exit(f"청약 표에 링크가 빠졌습니다: {c}")
     hist = json.loads(HISTORY.read_text(encoding="utf-8")) if HISTORY.exists() else []
     script.write_text(make_script(now, titles, status, new, a, saved, source, notice, extra, deck.stat().st_size, hist, deck), encoding="utf-8")
     say(status=status, count=len(new), total=len(live), saved=saved.isoformat(), top=[t for t, _ in tops], **done, attachments=[str(deck), str(script)], slides=len(titles), size=deck.stat().st_size)

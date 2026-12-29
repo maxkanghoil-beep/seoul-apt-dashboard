@@ -14,7 +14,8 @@ description: 송파성원상떼빌에 새로 신고된 실거래와 서울·경�
 2. 서울과 경기도 공고를 찾는다. 새 공고, 정정된 일정, 오늘·내일 마감을 본다.
    - 청약홈: [분양](https://www.applyhome.co.kr/ai/aia/selectAPTLttotPblancListView.do), [무순위·임의공급](https://www.applyhome.co.kr/ai/aia/selectAPTRemndrLttotPblancListView.do). curl에는 빈 응답이 오므로 설치된 Playwright로 연다. 상세는 같은 경로의 `selectAPTLttotPblancDetail.do?houseManageNo=번호&pblancNo=번호`, `selectAPTRemndrLttotPblancDetailView.do?houseManageNo=번호&pblancNo=번호&houseSecd=구분`이며 번호는 목록 행의 `data-hmno`·`data-pbno`·`data-hsecd`에 있다. 목록은 최신 10건씩 나오니 지난 확인일까지 넘겨 본다.
    - 참고(민간임대·오피스텔): 청약홈 [오피스텔·민간임대 목록](https://www.applyhome.co.kr/ai/aia/selectOtherLttotPblancListView.do)과 상세 `selectPRMOLttotPblancDetailView.do?houseManageNo=번호&pblancNo=번호&houseSecd=구분`. 청년안심주택 추가모집은 서울시 누리집(soco.seoul.go.kr)이 허용 목록에 없으므로 웹 검색으로 확인한다. 이런 공고는 `"kind": "참고"`를 붙인다. 주택 건수에 더하지 않고 "주택 N건 + 참고 M건"으로 적는다.
-   - LH: [임대 공고](https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do?mi=1026)에서 지역이 서울특별시나 경기도인 것. 전국 공고는 주택이 서울·경기에 있으면 넣는다.
+   - 링크: `url`에는 공식 기관 주소만 적는다. 열어서 공고명을 확인한 개별 상세 주소가 먼저이고, 없으면 공식 목록 주소(SH `https://www.i-sh.co.kr`, 청년안심주택 `https://soco.seoul.go.kr/youth/main/main.do`)를 적는다. 번호를 추측하지 않는다. 기사 주소는 분석 JSON의 `sources`에만 넣는다. PPTX는 목록 링크에 `(목록)`을 붙이고, 링크가 없는 행이 있으면 만들기를 멈춘다.
+   - LH: [임대 공고](https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do?mi=1026)에서 지역이 서울특별시나 경기도인 것. 상세는 같은 경로의 `selectWrtancInfo.do?panId=…&ccrCnntSysDsCd=…&uppAisTpCd=…&aisTpCd=…&mi=1026`이고 값은 목록 링크의 `data-id1`~`data-id4`다. 상세에서 규모와 접수 시작일도 확인한다. 전국 공고는 주택이 서울·경기에 있으면 넣는다.
    - SH: robots.txt가 Claude의 접근을 금지하므로 사이트를 열지 않는다. 웹 검색으로 확인하고 `src`를 `공식 원문 미확인(웹 검색 기반)`으로 적는다.
    - 경기도 공공주택(GH 등): 웹 검색으로 확인하고 같은 표시를 한다. 허용된 도메인은 위 세 곳뿐이니 새 도메인을 추가하지 않는다.
    - 접속이 막히면 우회하지 말고 웹 검색으로 확인해 같은 표시를 한다.
@@ -36,6 +37,7 @@ gh api -X POST repos/{owner}/{repo}/actions/workflows/update.yml/dispatches -f r
    - 사고 공식 10개(예약 지침에 있음) 중 2개를 골라 섞는다. 분석은 5장·1,500자 이상, 실행 아이디어는 10개·3,000자 이상이며 모자라면 프로그램이 멈춘다.
    - 형식: `{"formulas": "", "market": [["항목", "내용"]], "market_src": "", "market_url": "", "analysis": [{"title": "", "table": [["머리"], [["칸"]]], "paras": [""]}], "ideas": [["청약|매매|전세", "제목", "근거", "실행", "확인"]], "todo": [["날짜", "할 일", "완료 기준"]], "unknown": ["미확인 항목"], "rechecked": ["전회와 대조한 것"], "rr": [["선택", "보상", "위험", "R:R", "그만둘 조건", "판단"], [["…"]]], "sources": [["자료", "https://주소"]]}`. 분석 안에 "반대 시나리오"로 시작하는 문단과 `sources`가 꼭 있어야 한다. `market`과 `table`은 없어도 된다. 분석에 `"kind": "twin"`(쌍둥이 비교표)과 `"kind": "risk"`(손익 지도)를 붙이면 검토 스크립트 [5], [6]에 들어간다.
    - 숫자는 확인한 실거래·공고·보도만 쓰고 출처를 적는다. 공식의 점수는 판단값이라고 밝힌다. 가격을 예측하지 않는다.
+   - 시세 비교(`picks`): 주변 실거래·KB시세·호가를 두 곳 이상 직접 비교해 10% 이상 또는 1억 이상 싼 단지(또는 입지 경쟁력이 뚜렷한 단지)만 최대 3~5곳 넣는다. 형식은 `{"name": "공고 목록의 이름 그대로", "tag": "시세차익|주목", "basis": "비교 기준일과 출처", "compare": [["단지", "면적", "가격", "기준일", "차액", "할인율"], [["공고 자신"], ["비교 1"], ["비교 2"]]], "cost": "", "merits": "", "cons": "", "qualify": ""}`. 비교 시세를 확인하지 못하면 넣지 않고 `unknown`에 `주변 시세 미확인 — 상세 제외(표 1행만 유지)`라고 적는다. 한 곳도 없으면 "금일 주변 시세 대비 특출 장점 단지 없음"이 나온다.
 3. 마지막 줄 JSON의 `status`에 따라 처리한다.
 
 | status | 할 일 |
@@ -49,7 +51,7 @@ gh api -X POST repos/{owner}/{repo}/actions/workflows/update.yml/dispatches -f r
 ### 발송 절차 (매일)
 메일과 PPTX는 프로그램이 만든다. 순서를 바꾸거나 문장을 고치지 않는다.
 - 메일: 3초 결론(① 오늘 결론 ② 직전 대비 ③ 내일 할 일 3가지) → 송파구 우선 한 줄 → 내일 공고 예고(D-1) → 변동 문구 → 대시보드 링크 → 진행 중인 서울·경기 청약 → 신규 거래
-- PPTX(20장 이상): 3초 결론(1페이지, 오른쪽 위에 클릭 가능한 `대시보드: https://maxkanghoil-beep.github.io/seoul-apt-dashboard/` 링크) → 01 SUMMARY(KPI 카드) → 서울·경기 청약 공고 표(주택 7건마다 한 장, D-day) → 참고(민간임대·오피스텔) 표 → D-Day 카운터 → 02 DEEP DIVE → 송파성원상떼빌 요약 → 가격 변화 → 3년 추이 → 전세가율 → 최근 거래 → 시장 배경 → 사고 공식 분석 → R:R 의사결정표 → 03 실행 아이디어 → 날짜별 실전 카드 → Sources
+- PPTX(20장 이상): 3초 결론(1페이지, 오른쪽 위에 클릭 가능한 `대시보드: https://maxkanghoil-beep.github.io/seoul-apt-dashboard/` 링크) → 01 SUMMARY(KPI 카드) → 서울·경기 청약 공고 표(주택 7건마다 한 장, D-day) → 참고(민간임대·오피스텔) 표 → D-Day 카운터 → 시세 비교 상세 → 02 DEEP DIVE → 송파성원상떼빌 요약 → 가격 변화 → 3년 추이 → 전세가율 → 최근 거래 → 시장 배경 → 사고 공식 분석 → R:R 의사결정표 → 03 실행 아이디어 → 날짜별 실전 카드 → Sources
 - 사흘 안에 접수가 끝나는 공고에는 `[마감임박]`이 붙는다.
 - 검토 스크립트(TXT): [1]~[11] 전체가 PPTX와 함께 만들어진다. 해당 없는 항목은 사유가 남는다. 형식을 바꾸면 `data/report_history.json` 맨 위에 `[날짜, 내용, [장 제목에 든 말]]`을 더한다.
 - 이틀 이상 지난 거래와 통계에는 `[구버전 · MM/DD]`가 붙는다. `market` 항목에는 직접 적는다.

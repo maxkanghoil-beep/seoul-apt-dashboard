@@ -600,6 +600,20 @@ class ReportMailTest(unittest.TestCase):
         for t in ("- 청약 건수: 주택 1건 + 참고 1건", "- 참고: 나라 오피스텔", "- 청약: 가나 아파트"):
             self.assertIn(t, script)
 
+    def test_notice_links_are_official(self):
+        r = load_report()
+        d = r.APPLY + "selectAPTLttotPblancDetail.do?houseManageNo=1&pblancNo=1"
+        for url, kind, want in ((d, "민영", (d, "상세")), (r.APPLY + "selectAPTLttotPblancListView.do", "민영", (r.APPLY + "selectAPTLttotPblancListView.do", "목록")),
+                                (r.LH + "selectWrtancInfo.do?panId=2015&mi=1026", "LH", (r.LH + "selectWrtancInfo.do?panId=2015&mi=1026", "상세")), ("https://news.kr/1", "SH 장기전세", (r.SH, "목록"))):
+            self.assertEqual(r.official(self.notice(url=url, type=kind)), want)
+        with tempfile.TemporaryDirectory() as td:
+            res, _ = self.run_check(td, items=[self.notice(url=d), self.notice(name="다라", type="SH 임대", url="https://news.kr/1"), self.notice(name="마바", kind="참고")])
+            self.assertEqual(r.link_count(res["attachments"][0]), [3, 3, 1, 2, 3, 3])
+            t = Path(res["attachments"][1]).read_text(encoding="utf-8")
+        for x in ("청약 표 총 3행 = 링크 3건 (상세 1건 · 목록 2건)", "연결(3/3건) 확인", "다라 | 목록 | https://www.i-sh.co.kr", "금일 주변 시세 대비 특출 장점 단지 없음"):
+            self.assertIn(x, t)
+        self.assertNotIn("news.kr", t)
+
     def test_tomorrow_box_and_gyeonggi(self):
         now = datetime.now(KST).date()
         d = lambda n: (now + timedelta(days=n)).isoformat()
@@ -619,6 +633,7 @@ class ReportMailTest(unittest.TestCase):
         from pptx import Presentation
         report = load_report()
         x = {"formulas": "2번 × 4번", "market": [["서울", "-0.1%"]], "market_src": "보도", "market_url": "https://e.com", "sources": [["청약홈", "https://e.com/a"]], "todo": [["12.28", "접수", "접수증 저장"]], "rr": [["선택", "보상", "위험", "R:R", "그만둘 조건", "판단"], [["청약", "8", "4", "2.0", "자격 없음", "한다"]]], "rechecked": ["거래 1건 대조"],
+             "picks": [{"name": "공고0", "tag": "시세차익", "basis": "11월 실거래", "compare": [["단지", "가격"], [["가나", "1억"], ["비교1", "2억"], ["비교2", "3억"]]], "cost": "비용", "merits": "장점", "cons": "주의", "qualify": "일정"}],
              "analysis": [{"title": f"분석{i}", "table": [["가", "나"], [["1", "2"]]], "paras": ["반대 시나리오" + "가" * 320]} for i in range(5)],
              "ideas": [["전세", f"아이디어{i}", "나" * 100, "다" * 100, "라" * 100] for i in range(10)]}
         with tempfile.TemporaryDirectory() as td:
@@ -634,6 +649,8 @@ class ReportMailTest(unittest.TestCase):
         for t in (report.GENIUS, "분석4", report.IDEAS + " 10가지", "10. [전세] 아이디어9"):
             self.assertIn(t, mail)
         self.assertIn("분석4", sl)
+        self.assertIn("[시세차익] 공고0", sl)
+        self.assertIn("[시세차익] 공고0", mail)
         self.assertEqual(sl[-3:], [report.IDEAS + " 9~10 / 10", "실전 카드: 날짜별 할 일", "Sources: 인용한 원문"])
         self.assertIn("https://e.com/a", links)
         for t in ("이전 텍스트를 모두 대신합니다", "[1-1]", f"- {len(sl)}쪽: Sources", "[ ] 12.28: 접수 (완료 기준: 접수증 저장)", "[9-1]", "[9-2] 다시 확인한 것\n- 거래 1건 대조", "[11]", "[3] 쪽별", f"- {len(sl)}쪽 Sources", "[4]", "[5] 쌍둥이 비교표\n[해당 없음", "[6]", "- 청약 | 8 | 4 | 2.0", "없음 (도형"):
