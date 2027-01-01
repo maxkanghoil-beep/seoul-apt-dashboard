@@ -22,7 +22,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: API 연결 확인 (서울 sample 키로 응답·필드 확인, 국토교통부 응답 여부)
         run: |
           echo "서울 열린데이터광장 sample 응답:"
@@ -39,8 +39,8 @@ jobs:
           SEOUL_OPENAPI_KEY: ${{ !inputs.snapshot && secrets.SEOUL_OPENAPI_KEY || '' }}
           SEOUL_KEY: ${{ !inputs.snapshot && secrets.SEOUL_KEY || '' }}
           MOLIT_KEY: ${{ !inputs.snapshot && secrets.MOLIT_KEY || '' }}
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
