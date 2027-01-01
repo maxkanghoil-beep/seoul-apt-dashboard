@@ -297,6 +297,19 @@ def collect_seoul(key, districts, sale_years, rent_years, workers=4):
     return dedup_rows(rows)
 
 
+def keep_old_apt(rows, html, year):
+    """서울 API는 최근 3년 접수분만 준다. 그보다 오래된 기본 단지 거래는 저장소의 부동산.html에서 이어 쓴다.
+    이미 받은 거래와 같으면(해제 여부만 달라도) 받은 쪽을 남긴다."""
+    m = re.search(r'<script id="embedded" type="application/json">(.*?)</script>', html, re.S)
+    try:
+        stored = json.loads(m[1])["rows"] if m else []
+    except (ValueError, KeyError, TypeError):
+        stored = []
+    got = {tuple(r[:9]) for r in rows}
+    old = [r for r in stored if r[3] == APT and r[5] < f"{year}-01-01" and tuple(r[:9]) not in got]
+    return dedup_rows(rows + old), len(old)
+
+
 # ---------- 국토교통부 실거래가 API (폴백) ----------
 
 def fetch(service, gu, ym, key):
@@ -464,7 +477,12 @@ def cmd_site(args):
         source = MOLIT_SOURCE
     if not rows:
         sys.exit("받은 거래가 없어 파일을 바꾸지 않았습니다.")
-    html = inject_html((HERE / "부동산.html").read_text(encoding="utf-8"), rows, int(now.timestamp() * 1000), source)
+    page = (HERE / "부동산.html").read_text(encoding="utf-8")
+    if skey and APT_GU in districts:
+        rows, kept = keep_old_apt(rows, page, now.year - SEOUL_RENT_YEARS + 1)
+        if kept:
+            print(f"{APT}: 서울 API가 더 주지 않는 예전 거래 {kept}건을 저장된 자료에서 이어 씁니다.")
+    html = inject_html(page, rows, int(now.timestamp() * 1000), source)
     write_site(out, html)
     apts = len({(r[2], r[3]) for r in rows})
     print(f"[{source}] {len(districts)}개 자치구 {apts:,}개 단지 {len(rows):,}건 저장, 가장 최근 계약일 {max(r[5] for r in rows)}")

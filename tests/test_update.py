@@ -252,6 +252,36 @@ class SeoulPagingAndDedupTest(unittest.TestCase):
         self.assertEqual(set(keys), sent)
         self.assertTrue(all(k.endswith("#1") for k in keys))
 
+class KeepOldAptTest(unittest.TestCase):
+    """해가 바뀌어 서울 API가 가장 오래된 해를 빼도 기본 단지의 예전 거래는 남는다."""
+    def row(self, date, apt=update.APT, cancel=0, kind="매매"):
+        return [kind, "송파구", "가락동", apt, 99.6, date, 100500, 0, 5, cancel, "중개거래", 2006]
+
+    def page(self, rows):
+        return '<script id="embedded" type="application/json">' + json.dumps({"rows": rows}, ensure_ascii=False) + "</script>"
+
+    def test_fills_only_old_default_apt_rows(self):
+        new = [self.row("2026-09-09")]
+        stored = [self.row("2024-10-15"), self.row("2025-03-01"), self.row("2024-10-16", apt="다른단지")]
+        rows, n = update.keep_old_apt(new, self.page(stored), 2025)
+        self.assertEqual(n, 1)
+        self.assertEqual([r[5] for r in rows], ["2026-09-09", "2024-10-15"])
+
+    def test_received_row_wins(self):
+        got = [self.row("2024-12-30", cancel=1)]
+        rows, n = update.keep_old_apt(got, self.page([self.row("2024-12-30")]), 2025)
+        self.assertEqual((rows, n), (got, 0))
+
+    def test_page_without_data_is_ignored(self):
+        got = [self.row("2026-09-09")]
+        for html in ("", '<script id="embedded" type="application/json"></script>'):
+            self.assertEqual(update.keep_old_apt(got, html, 2025), (got, 0))
+
+    def test_stored_page_still_has_2024(self):
+        html = (update.HERE / "부동산.html").read_text(encoding="utf-8")
+        self.assertEqual(update.keep_old_apt([], html, 2025)[1], 31)
+
+
 class HtmlInjectionTest(unittest.TestCase):
     def setUp(self):
         self.template = (ROOT / "부동산.html").read_text(encoding="utf-8")
