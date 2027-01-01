@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 서울 API 연결 확인 (sample 키)
         run: curl -sS -m 20 -o /dev/null -w "HTTP %{http_code}\n" "http://openapi.seoul.go.kr:8088/sample/json/tbLnOpendataRtmsV/1/5/2026/11710/" || echo "연결 실패"
       - name: 서울 전체 자치구 백데이터 수집 (gzip JSON)
@@ -55,7 +55,7 @@ jobs:
           if [ -f data/backdata/manifest.json ]; then
             python3 -c "import json; m=json.load(open('data/backdata/manifest.json',encoding='utf-8')); print('총', m.get('totalRows'), '건 ·', len(m.get('districts', {})), '개 자치구'); [print(k, v['name'], v['rows'], '건', round(v['bytes']/1024, 1), 'KB') for k, v in m.get('districts', {}).items()]"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: seoul-apt-backdata-${{ github.run_number }}
